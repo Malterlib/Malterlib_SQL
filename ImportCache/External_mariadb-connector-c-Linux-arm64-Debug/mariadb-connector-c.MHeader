@@ -8,7 +8,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -209,7 +209,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -222,6 +222,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			"HAVE_TLS",
 			"MARIADB_MACHINE_TYPE=\"arm64\"",
 			"MARIADB_SYSTEM_TYPE=\"Linux\"",
+			"PLUGIN_DYNAMIC=1",
 			"parsec_EXPORTS"
 		]
 	}
@@ -233,6 +234,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 	}
 	Target.Type "DynamicLibrary"
 	Target.BaseName "mariadb-connector-c_parsec"
+	Target.FileExtension ".so"
 	Target.BaseFileName "parsec"
 	%Group "plugins"
 	{
@@ -258,7 +260,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -271,6 +273,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			"HAVE_TLS",
 			"MARIADB_MACHINE_TYPE=\"arm64\"",
 			"MARIADB_SYSTEM_TYPE=\"Linux\"",
+			"PLUGIN_DYNAMIC=1",
 			"zstd_EXPORTS"
 		]
 	}
@@ -282,6 +285,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 	}
 	Target.Type "DynamicLibrary"
 	Target.BaseName "mariadb-connector-c_zstd"
+	Target.FileExtension ".so"
 	Target.BaseFileName "zstd"
 	%Group "plugins"
 	{
@@ -300,7 +304,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -310,11 +314,14 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/libmariadb`->MakeAbsolute()
 		]
 		PreprocessorDefines += [
+			"HAVE_COMPRESS",
 			"HAVE_OPENSSL",
 			"HAVE_TLS",
 			"LIBICONV_PLUG",
+			"LIBMARIADB",
 			"MARIADB_MACHINE_TYPE=\"arm64\"",
-			"MARIADB_SYSTEM_TYPE=\"Linux\""
+			"MARIADB_SYSTEM_TYPE=\"Linux\"",
+			"THREAD"
 		]
 	}
 	Property.MalterlibTargetNameType "Normal"
@@ -515,7 +522,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -525,11 +532,14 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/libmariadb`->MakeAbsolute()
 		]
 		PreprocessorDefines += [
+			"HAVE_COMPRESS",
 			"HAVE_OPENSSL",
 			"HAVE_TLS",
 			"LIBICONV_PLUG",
+			"LIBMARIADB",
 			"MARIADB_MACHINE_TYPE=\"arm64\"",
-			"MARIADB_SYSTEM_TYPE=\"Linux\""
+			"MARIADB_SYSTEM_TYPE=\"Linux\"",
+			"THREAD"
 		]
 	}
 	Property.MalterlibTargetNameType "Normal"
@@ -540,14 +550,17 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 	}
 	Target.Type "StaticLibrary"
 	Target.BaseName "mariadb-connector-c_mariadbclient"
-	Target.BaseFileName "mariadbclient"
+	Target.FileExtension ".a"
+	Target.BaseFileName "libmariadbclient"
 	%Dependency "Lib_mariadb-connector-c_ed25519_ref10"
 	{
+		Dependency.CompileAfterGenerated true
 		Dependency.Indirect true
 		Dependency.IndirectOrdered true
 	}
 	%Dependency "Lib_mariadb-connector-c_mariadb_obj"
 	{
+		Dependency.CompileAfterGenerated true
 		Dependency.Indirect true
 		Dependency.IndirectOrdered true
 	}
@@ -561,7 +574,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -571,11 +584,14 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/libmariadb`->MakeAbsolute()
 		]
 		PreprocessorDefines += [
+			"HAVE_COMPRESS",
 			"HAVE_OPENSSL",
 			"HAVE_TLS",
 			"LIBICONV_PLUG",
+			"LIBMARIADB",
 			"MARIADB_MACHINE_TYPE=\"arm64\"",
 			"MARIADB_SYSTEM_TYPE=\"Linux\"",
+			"THREAD",
 			"libmariadb_EXPORTS"
 		]
 	}
@@ -587,9 +603,16 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 	}
 	Target.Type "SharedDynamicLibrary"
 	Target.BaseName "mariadb-connector-c_libmariadb"
+	Target.FileExtension ".so.3"
 	Target.BaseFileName "libmariadb"
 	%Dependency "Lib_mariadb-connector-c_ed25519_ref10"
+	{
+		Dependency.CompileAfterGenerated true
+	}
 	%Dependency "Lib_mariadb-connector-c_mariadb_obj"
+	{
+		Dependency.CompileAfterGenerated true
+	}
 }
 %Target "Tool_mariadb-connector-c_SYM_libmariadb.a"
 {
@@ -611,16 +634,12 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			{
 				%Group "libmariadb"
 				{
-					%Group "CMakeFiles"
-					{
-						%File `@('.'->MakeAbsolute())/libmariadb/CMakeFiles/SYM_libmariadb.a.rule`
-					}
 					%File `@('.'->MakeAbsolute())/libmariadb/libmariadb.a.rule`
 					{
 						Compile
 						{
 							Type "Custom"
-							Custom_CommandLine `MToolCMake -E remove -f libmariadb.a && MToolCMake -E create_symlink libmariadbclient.a libmariadb.a`
+							Custom_CommandLine `MToolCMake -E remove -f @(`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/libmariadb/libmariadb.a`->MakeAbsolute()->EscapeHost()) && MToolCMake -E create_symlink libmariadbclient.a @(`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/libmariadb/libmariadb.a`->MakeAbsolute()->EscapeHost())`
 							AllowNonExisting true
 							Disabled false
 							Custom_WorkingDirectory `@('.'->MakeAbsolute())/libmariadb`->MakeAbsolute()
@@ -628,7 +647,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 								`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/libmariadb/libmariadb.a`->MakeAbsolute()
 							]
 							Custom_Inputs [
-								`@('.'->MakeAbsolute())/libmariadb/libmariadbclient.a`->MakeAbsolute()
+								&MalterlibFinalModuleDestination->GetProperty(&Dependency.TargetPropertyPath->GetProperty("Dependency:Lib_mariadb-connector-c_mariadbclient"))->MakeAbsolute()
 							]
 						}
 					}
@@ -639,6 +658,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 	%Dependency "Lib_mariadb-connector-c_mariadbclient"
 	{
 		Dependency.Link false
+		Dependency.Stage "Compile"
 	}
 }
 %Target "Com_mariadb-connector-c_mariadb_config"
@@ -650,7 +670,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 			`@('../../../..'->MakeAbsolute())/External/boringssl/include`->MakeAbsolute(),
 			`@('../../../..'->MakeAbsolute())/External/zlib`->MakeAbsolute(),
 			`@('.'->MakeAbsolute())/include`->MakeAbsolute(),
-			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c`->MakeAbsolute(),
+			`@(CMakeIntermediateDirectory)/External_mariadb-connector-c/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/include`->MakeAbsolute(),
 			`@('../../../../External/mariadb-connector-c'->MakeAbsolute())/plugins/auth/ref10`->MakeAbsolute(),
@@ -673,6 +693,7 @@ Property.CMakeOutputPath_mariadb\-connector\-c: string = `@('.'->MakeAbsolute())
 	}
 	Target.Type "ConsoleExecutable"
 	Target.BaseName "mariadb-connector-c_mariadb_config"
+	Target.FileExtension ""
 	Target.BaseFileName "mariadb_config"
 	%Group "Linux"
 	{

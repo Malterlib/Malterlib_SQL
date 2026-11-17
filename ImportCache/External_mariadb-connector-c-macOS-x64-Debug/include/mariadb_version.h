@@ -26,8 +26,8 @@
 #define MYSQL_VERSION_ID                100808
 #define MYSQL_SERVER_VERSION            "10.8.8-MariaDB"
 
-#define MARIADB_PACKAGE_VERSION "3.4.7"
-#define MARIADB_PACKAGE_VERSION_ID 30407
+#define MARIADB_PACKAGE_VERSION "3.4.11"
+#define MARIADB_PACKAGE_VERSION_ID 30411
 #define MARIADB_SYSTEM_TYPE "Darwin"
 #define MARIADB_MACHINE_TYPE "x86_64"
 #define MARIADB_PLUGINDIR "/usr/local/lib/mariadb/plugin"
@@ -39,6 +39,6 @@
 #endif
 
 /* Source information */
-#define CC_SOURCE_REVISION "751a9ddce09c848304bec731d10444917d1f43f4"
+#define CC_SOURCE_REVISION "ceb56c4142692af0612b6d7026f2a89c74db2d22"
 
 #endif /* _mariadb_version_h_ */
