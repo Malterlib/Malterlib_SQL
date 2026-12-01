@@ -190,6 +190,31 @@ namespace
 		co_return {};
 	}
 
+	TCAsyncGenerator<TCVector<TCVector<CPostgresValue>>> fg_Int64BulkParameters(int64 _nRows)
+	{
+		TCVector<TCVector<CPostgresValue>> Batch;
+		for (int64 iRow = 0; iRow < _nRows; ++iRow)
+		{
+			TCVector<CPostgresValue> Row;
+			Row.f_InsertLast(iRow);
+			Batch.f_InsertLast(fg_Move(Row));
+		}
+
+		co_yield fg_Move(Batch);
+
+		co_return {};
+	}
+
+	TCAsyncGenerator<TCVector<TCVector<CPostgresValue>>> fg_NoParameterBulkParameters()
+	{
+		TCVector<TCVector<CPostgresValue>> Batch;
+		Batch.f_InsertLast(TCVector<CPostgresValue>());
+
+		co_yield fg_Move(Batch);
+
+		co_return {};
+	}
+
 	TCFuture<void> fg_RunPostgresIntegrationScenario(CPostgresIntegrationScenario _Scenario)
 	{
 		DMibTestPath(_Scenario.m_TestPath);
@@ -1273,6 +1298,65 @@ namespace
 						co_await Client(&CPostgresClientActor::f_Execute, CStr("drop table malterlib_bulk_rollback")).f_Timeout(gc_Timeout, "Timed out dropping bulk rollback table");
 					}
 
+					{
+						DMibTestPath("bulk insert with returning counts the inserted rows");
+
+						co_await Client(&CPostgresClientActor::f_Execute, CStr("create temp table malterlib_bulk_returning(value int8)"))
+							.f_Timeout(gc_Timeout, "Timed out creating bulk returning table")
+						;
+						co_await Client
+							(
+								&CPostgresClientActor::f_PrepareStatement
+								, CStr("test_bulk_returning_insert")
+								, CStr("insert into malterlib_bulk_returning values ($1) returning value")
+								, TCVector<EPostgresValueType>{EPostgresValueType::mc_Integer64}
+							)
+							.f_Timeout(gc_Timeout, "Timed out preparing bulk returning insert")
+						;
+
+						auto nInserted = co_await Client(&CPostgresClientActor::f_ExecutePreparedBulk, CStr("test_bulk_returning_insert"), fg_Int64BulkParameters(3))
+							.f_Timeout(gc_Timeout, "Timed out executing PostgreSQL bulk with returning")
+						;
+						DMibExpect(nInserted, ==, umint(3));
+
+						auto CountResult = co_await Client(&CPostgresClientActor::f_Execute, CStr("select count(*)::int8 as value from malterlib_bulk_returning"))
+							.f_Timeout(gc_Timeout, "Timed out counting bulk returning rows")
+						;
+						DMibExpect(CountResult.m_Rows.f_GetLen(), ==, umint(1));
+						if (CountResult.m_Rows.f_GetLen() == 1)
+							DMibExpect(CountResult.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(3));
+
+						co_await Client(&CPostgresClientActor::f_Execute, CStr("drop table malterlib_bulk_returning")).f_Timeout(gc_Timeout, "Timed out dropping bulk returning table");
+					}
+
+					{
+						DMibTestPath("bulk command without a row count counts as no affected rows");
+
+						co_await Client(&CPostgresClientActor::f_Execute, CStr("create temp table malterlib_bulk_truncate(value int8)"))
+							.f_Timeout(gc_Timeout, "Timed out creating bulk truncate table")
+						;
+						co_await Client(&CPostgresClientActor::f_Execute, CStr("insert into malterlib_bulk_truncate values (1), (2)"))
+							.f_Timeout(gc_Timeout, "Timed out filling bulk truncate table")
+						;
+						co_await Client(&CPostgresClientActor::f_PrepareStatement, CStr("test_bulk_truncate"), CStr("truncate malterlib_bulk_truncate"), TCVector<EPostgresValueType>{})
+							.f_Timeout(gc_Timeout, "Timed out preparing bulk truncate")
+						;
+
+						auto nTruncated = co_await Client(&CPostgresClientActor::f_ExecutePreparedBulk, CStr("test_bulk_truncate"), fg_NoParameterBulkParameters())
+							.f_Timeout(gc_Timeout, "Timed out executing PostgreSQL bulk truncate")
+						;
+						DMibExpect(nTruncated, ==, umint(0));
+
+						auto CountResult = co_await Client(&CPostgresClientActor::f_Execute, CStr("select count(*)::int8 as value from malterlib_bulk_truncate"))
+							.f_Timeout(gc_Timeout, "Timed out counting bulk truncate rows")
+						;
+						DMibExpect(CountResult.m_Rows.f_GetLen(), ==, umint(1));
+						if (CountResult.m_Rows.f_GetLen() == 1)
+							DMibExpect(CountResult.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(0));
+
+						co_await Client(&CPostgresClientActor::f_Execute, CStr("drop table malterlib_bulk_truncate")).f_Timeout(gc_Timeout, "Timed out dropping bulk truncate table");
+					}
+
 					co_await Client(&CPostgresClientActor::f_BeginTransaction, false, CSqlTransactionSettings()).f_Timeout(gc_Timeout, "Timed out beginning PostgreSQL transaction");
 
 					auto TransactionResult = co_await Client(&CPostgresClientActor::f_Execute, CStr("select 7::int8 as value"))
@@ -2048,6 +2132,29 @@ void CPostgresClient_Tests::f_DoTests()
 			DMibExpect(ClientFinal.m_Message.f_StartsWith(ExpectedWithoutProof), ==, true);
 			DMibExpect(ClientFinal.m_ServerSignature.f_GetLen(), ==, umint(32));
 		}
+
+		co_return {};
+	};
+
+	DMibTestSuite("Postgres client refused connection is a retryable connection loss") -> NConcurrency::TCFuture<void>
+	{
+		// Nothing listens on port 1 of the loopback address, so the server refuses the connection as one that is restarting does.
+		CPostgresConnectionSettings Settings;
+		Settings.m_Host = "127.0.0.1";
+		Settings.m_Port = 1;
+		Settings.m_User = "test_user";
+		Settings.m_Database = "test_database";
+
+		TCActor<CPostgresClientActor> Client = fg_CreatePostgresClient();
+		auto CleanupClient = co_await fg_AsyncDestroy(Client);
+
+		auto ConnectResult = co_await Client(&CPostgresClientActor::f_Connect, fg_Move(Settings)).f_Timeout(gc_Timeout, "Timed out connecting to a refusing PostgreSQL port").f_Wrap();
+		DMibExpect(bool(ConnectResult), ==, false);
+
+		auto ErrorData = fg_TryGetSqlErrorData(ConnectResult.f_GetException());
+		DMibAssert(bool(ErrorData), ==, true);
+		DMibExpect(ErrorData->m_Category, ==, ESqlErrorCategory::mc_ConnectionLoss);
+		DMibExpect(ErrorData->m_RetryClass, ==, ESqlErrorRetryClass::mc_RetryConnection);
 
 		co_return {};
 	};

@@ -243,6 +243,15 @@ namespace NMib::NSQL::NPrivate
 		return {};
 	}
 
+	// Called with the transaction sequence held, so the operations queued ahead of this one have changed the transaction state.
+	NException::CExceptionPointer CPostgresTransactionActor::fp_CheckUsableInSequence()
+	{
+		if (fp_EndedByServer())
+			return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+
+		return mp_Savepoints.f_CheckNoEndedOpenScope();
+	}
+
 	NConcurrency::TCFuture<void> CPostgresTransactionActor::f_Insert(CSqlInsertOperation _Operation)
 	{
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
@@ -254,8 +263,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		if (_Operation.m_pDescription)
 		{
 			auto const &Description = *_Operation.m_pDescription;
@@ -296,8 +305,8 @@ namespace NMib::NSQL::NPrivate
 			co_return DMibErrorDatabaseInstance("PostgreSQL bulk insert requires a prepared insert description");
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto const &Description = *_Operation.m_pDescription;
 		auto StatementEntry = fp_GetPreparedInsert(&Description);
 		bool bUsePrepared = !StatementEntry.m_Name.f_IsEmpty() && mp_ConnectionCheckout.m_pPreparedInsertCache->f_Find(&Description) != nullptr;
@@ -342,8 +351,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto Sql = fg_PostgresInsertSql(_Operation);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Values));
 		CSqlRowFieldMapping Field;
@@ -364,8 +373,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		if (_Operation.m_pDescription)
 		{
 			auto const &Description = *_Operation.m_pDescription;
@@ -403,8 +412,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto Sql = fg_PostgresUpsertSql(_Operation);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Values));
 		CSqlRowFieldMapping Field;
@@ -425,8 +434,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		if (_Operation.m_pDescription)
 		{
 			auto const &Description = *_Operation.m_pDescription;
@@ -470,8 +479,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto Sql = fg_PostgresUpdateSql(_Operation);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Values));
 		CSqlRowFieldMapping Field;
@@ -492,8 +501,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		if (_Operation.m_pDescription)
 		{
 			auto const &Description = *_Operation.m_pDescription;
@@ -537,8 +546,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto Sql = fg_PostgresDeleteSql(_Operation);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Values));
 		CSqlRowFieldMapping Field;
@@ -578,8 +587,8 @@ namespace NMib::NSQL::NPrivate
 		auto nPipelineLength = _pTransaction->mp_nPipelineLength;
 
 		auto Sequence = co_await _pTransaction->mp_Sequencer.f_Sequence();
-		if (_pTransaction->fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = _pTransaction->fp_CheckUsableInSequence())
+			co_return pException;
 
 		// An operation ahead in the sequence can drop prepared statements, so check the cache after acquiring the sequence.
 		auto bUsePrepared = !StatementEntry.m_Name.f_IsEmpty() && _pTransaction->mp_ConnectionCheckout.m_pPreparedSelectCache->f_Find(&Description) != nullptr;
@@ -668,8 +677,8 @@ namespace NMib::NSQL::NPrivate
 		auto Parameters = fg_Move(_Operation.m_Parameters);
 
 		auto Sequence = co_await _pTransaction->mp_Sequencer.f_Sequence();
-		if (_pTransaction->fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = _pTransaction->fp_CheckUsableInSequence())
+			co_return pException;
 
 		auto Values = co_await fg_PostgresValues(fg_Move(Parameters));
 		co_return co_await fg_PostgresExecuteCount(_pTransaction->mp_ConnectionCheckout.m_Client, fg_Move(Sql), fg_Move(Values));
@@ -691,8 +700,8 @@ namespace NMib::NSQL::NPrivate
 		auto Parameters = fg_Move(_Operation.m_Parameters);
 
 		auto Sequence = co_await _pTransaction->mp_Sequencer.f_Sequence();
-		if (_pTransaction->fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = _pTransaction->fp_CheckUsableInSequence())
+			co_return pException;
 
 		auto Values = co_await fg_PostgresValues(fg_Move(Parameters));
 		co_return co_await fg_PostgresExecuteExists(_pTransaction->mp_ConnectionCheckout.m_Client, fg_Move(Sql), fg_Move(Values));
@@ -727,8 +736,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto Sql = fg_Move(_Operation.m_Sql);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Parameters));
 
@@ -752,8 +761,8 @@ namespace NMib::NSQL::NPrivate
 			co_return pException;
 
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		auto Sql = fg_Move(_Operation.m_Sql);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Parameters));
 
@@ -894,8 +903,8 @@ namespace NMib::NSQL::NPrivate
 
 		auto nRowsPerBatch = _Operation.m_nRowsPerBatch ? _Operation.m_nRowsPerBatch : mp_nSelectRowsPerBatch;
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
-		if (fp_EndedByServer())
-			co_return DMibErrorDatabaseInstance("Cannot use PostgreSQL transaction after raw SQL ended it");
+		if (auto pException = fp_CheckUsableInSequence())
+			co_return pException;
 		mp_ConnectionCheckout.f_MarkReusable(false);
 		auto Sql = fg_Move(_Operation.m_Sql);
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Parameters));
@@ -967,6 +976,8 @@ namespace NMib::NSQL::NPrivate
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
 		if (fp_EndedByServer())
 			co_return DMibErrorDatabaseInstance("Cannot create PostgreSQL savepoint after raw SQL ended the transaction");
+		if (auto pException = mp_Savepoints.f_CheckNoEndedOpenScope())
+			co_return pException;
 		auto Name = fg_PostgresSavepointName(++mp_iNextSavepoint);
 		co_await fg_PostgresMarkTransaction(mp_ConnectionCheckout.m_Client, mp_pServerState);
 		co_await mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_Execute, fg_PostgresSavepointSql("SAVEPOINT ", Name));
@@ -1018,17 +1029,35 @@ namespace NMib::NSQL::NPrivate
 		if (fp_EndedByServer())
 			co_return DMibErrorDatabaseInstance("Cannot end PostgreSQL transaction scope after raw SQL ended the transaction");
 
-		if (auto pException = mp_Savepoints.f_CheckScopeEnd(_Name))
+		if (auto pException = mp_Savepoints.f_StartScopeEnd(_Name))
 			co_return pException;
 
-		if (_End == ESqlTransactionScopeEnd::mc_RollbackAndRelease)
+		NException::CExceptionPointer pReleaseException;
+		if (_End == ESqlTransactionScopeEnd::mc_Release)
+			pReleaseException = mp_Savepoints.f_CheckReleaseEndsNoOpenScope(_Name);
+
+		if (_End == ESqlTransactionScopeEnd::mc_Release && !pReleaseException)
 		{
-			co_await mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_Execute, fg_PostgresSavepointSql("ROLLBACK TO SAVEPOINT ", _Name));
-			mp_Savepoints.f_RolledBackTo(_Name);
+			auto ReleaseResult = co_await mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_Execute, fg_PostgresSavepointSql("RELEASE SAVEPOINT ", _Name)).f_Wrap();
+			if (ReleaseResult)
+			{
+				mp_Savepoints.f_Released(_Name);
+				co_return {};
+			}
+
+			// A failed statement in the scope makes the release fail, also when the callback handled the error. The scope then fails, and rolling back
+			// to its savepoint keeps the enclosing transaction usable.
+			pReleaseException = ReleaseResult.f_GetException();
 		}
+
+		co_await mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_Execute, fg_PostgresSavepointSql("ROLLBACK TO SAVEPOINT ", _Name));
+		mp_Savepoints.f_RolledBackTo(_Name);
 
 		co_await mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_Execute, fg_PostgresSavepointSql("RELEASE SAVEPOINT ", _Name));
 		mp_Savepoints.f_Released(_Name);
+
+		if (pReleaseException)
+			co_return fg_Move(pReleaseException);
 
 		co_return {};
 	}
@@ -1048,6 +1077,14 @@ namespace NMib::NSQL::NPrivate
 			// An operation earlier in the sequence may have ended the transaction.
 			if (fp_EndedByServer())
 				co_return DMibErrorDatabaseInstance("Cannot commit PostgreSQL transaction that raw SQL already ended");
+
+			// A scope that is still running can fail and must then be able to roll back its work. Dropping the connection rolls back the transaction.
+			if (mp_Savepoints.f_HasOpenScope())
+			{
+				mp_ConnectionCheckout = {};
+				mp_pCommitException = DMibErrorDatabaseInstance("Cannot commit PostgreSQL transaction while a transaction scope is open");
+				co_return mp_pCommitException;
+			}
 
 			auto Result = co_await mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_CommitTransaction).f_Wrap();
 			if (Result && !mp_pServerState->m_bStatementsDropped && (!mp_pServerState->m_bRawSqlAttempted || co_await fg_PostgresResetSession(mp_ConnectionCheckout.m_Client)))

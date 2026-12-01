@@ -1276,6 +1276,7 @@ namespace NMib::NSQL::NPrivate
 	{
 		fg_PostgresAppendSetChainOpenSql(_Appender, _Statement);
 		_Appender += "SELECT ";
+		// SELECT 1 keeps the row count of a grouped projection because a backend function there must return one row per group, not a set of rows.
 		if (_Statement.m_bDistinct || _bPreserveProjection || !_Statement.m_SetOperations.f_IsEmpty() || fg_SqlSelectCanBeUngroupedAggregate(_Statement))
 		{
 			if (_Statement.m_bDistinct)

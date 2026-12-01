@@ -82,6 +82,110 @@ namespace
 		)
 	;
 
+	constexpr auto gc_DroppedChildParentTable = fg_SqlTable<CFkRetargetParentRow>
+		(
+			gc_Str<"dropped_child_parent">
+			, fg_SqlColumns(fg_SqlColumn(gc_Str<"id">, &CFkRetargetParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey))
+		)
+	;
+
+	constexpr auto gc_DroppedChildTable = fg_SqlTable<CFkRetargetChildRow>
+		(
+			gc_Str<"dropped_child">
+			, fg_SqlColumns(fg_SqlColumn(gc_Str<"id">, &CFkRetargetChildRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(gc_Str<"parent_id">, &CFkRetargetChildRow::m_ParentID))
+			, fg_SqlIndexes()
+			, fg_SqlConstraints(fg_SqlForeignKey<&CFkRetargetChildRow::m_ParentID>(gc_Str<"dropped_child_parent_fk">, fg_SqlReferences(gc_Str<"dropped_child_parent">, gc_Str<"id">)))
+		)
+	;
+
+	constexpr auto gc_DroppedChildReplacementV1Table = fg_SqlTable<CFkRetargetChildRow>
+		(
+			gc_Str<"dropped_child_replacement">
+			, fg_SqlColumns(fg_SqlColumn(gc_Str<"id">, &CFkRetargetChildRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(gc_Str<"parent_id">, &CFkRetargetChildRow::m_ParentID))
+		)
+	;
+
+	constexpr auto gc_DroppedChildReplacementV2Table = fg_SqlTable<CFkRetargetChildRow>
+		(
+			gc_Str<"dropped_child">
+			, fg_SqlColumns(fg_SqlColumn(gc_Str<"id">, &CFkRetargetChildRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(gc_Str<"parent_id">, &CFkRetargetChildRow::m_ParentID))
+		)
+	;
+
+	constexpr auto gc_DroppedChildV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			gc_Str<"dropped_child_0001">
+			, fg_SqlDatabase(gc_Str<"dropped_child_database">, gc_DroppedChildParentTable, gc_DroppedChildTable, gc_DroppedChildReplacementV1Table)
+		)
+	;
+	constexpr auto gc_DroppedChildV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			gc_Str<"dropped_child_0002">
+			, fg_SqlDatabase(gc_Str<"dropped_child_database">, gc_DroppedChildParentTable, gc_DroppedChildReplacementV2Table)
+		)
+	;
+	constexpr auto gc_DroppedChildV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_DroppedChildV1SchemaVersion));
+	constexpr auto gc_DroppedChildSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_DroppedChildV1SchemaVersion)
+			, fg_SqlSchemaMigration
+			(
+				gc_DroppedChildV2SchemaVersion
+				, fg_SqlRebuildTable(gc_Str<"dropped_child_parent">)
+				, fg_SqlDropTable(gc_Str<"dropped_child">)
+				, fg_SqlRenameTable(gc_Str<"dropped_child_replacement">, gc_Str<"dropped_child">)
+			)
+		)
+	;
+
+	constexpr auto gc_RenamedPrimaryKeyV1Table = fg_SqlTable<CFkRetargetChildRow>
+		(
+			gc_Str<"renamed_primary_key_test">
+			, fg_SqlColumns(fg_SqlColumn(gc_Str<"id">, &CFkRetargetChildRow::m_ID), fg_SqlColumn(gc_Str<"parent_id">, &CFkRetargetChildRow::m_ParentID))
+			, fg_SqlIndexes()
+			, fg_SqlConstraints
+			(
+				fg_SqlPrimaryKey(gc_Str<"renamed_primary_key_v1">, gc_Str<"id">)
+				, fg_SqlUnique(gc_Str<"renamed_unique_v1">, gc_Str<"parent_id">)
+				, fg_SqlForeignKey<&CFkRetargetChildRow::m_ParentID>(gc_Str<"renamed_foreign_key_v1">, fg_SqlReferences(gc_Str<"renamed_primary_key_test">, gc_Str<"id">))
+			)
+		)
+	;
+
+	constexpr auto gc_RenamedPrimaryKeyV2Table = fg_SqlTable<CFkRetargetChildRow>
+		(
+			gc_Str<"renamed_primary_key_test">
+			, fg_SqlColumns(fg_SqlColumn(gc_Str<"id">, &CFkRetargetChildRow::m_ID), fg_SqlColumn(gc_Str<"parent_id">, &CFkRetargetChildRow::m_ParentID))
+			, fg_SqlIndexes()
+			, fg_SqlConstraints
+			(
+				fg_SqlPrimaryKey(gc_Str<"renamed_primary_key_v2">, gc_Str<"id">)
+				, fg_SqlUnique(gc_Str<"renamed_unique_v2">, gc_Str<"parent_id">)
+				, fg_SqlForeignKey<&CFkRetargetChildRow::m_ParentID>(gc_Str<"renamed_foreign_key_v2">, fg_SqlReferences(gc_Str<"renamed_primary_key_test">, gc_Str<"id">))
+			)
+		)
+	;
+
+	constexpr auto gc_RenamedPrimaryKeyV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			gc_Str<"renamed_primary_key_0001">
+			, fg_SqlDatabase(gc_Str<"renamed_primary_key_database">, gc_RenamedPrimaryKeyV1Table)
+		)
+	;
+	constexpr auto gc_RenamedPrimaryKeyV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			gc_Str<"renamed_primary_key_0002">
+			, fg_SqlDatabase(gc_Str<"renamed_primary_key_database">, gc_RenamedPrimaryKeyV2Table)
+		)
+	;
+	constexpr auto gc_RenamedPrimaryKeyV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RenamedPrimaryKeyV1SchemaVersion));
+	constexpr auto gc_RenamedPrimaryKeySchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RenamedPrimaryKeyV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RenamedPrimaryKeyV2SchemaVersion)
+		)
+	;
+
 	struct CReturningNarrowRow
 	{
 		int64 m_ID = 0;
@@ -184,6 +288,9 @@ namespace
 		TableNames.f_InsertLast("__mib_rebuild_old_rebuild_keep");
 		TableNames.f_InsertLast("rebuild_rename_all");
 		TableNames.f_InsertLast("__mib_rebuild_old_rebuild_rename_all");
+		TableNames.f_InsertLast("renamed_index_child");
+		TableNames.f_InsertLast("renamed_index_parent");
+		TableNames.f_InsertLast("renamed_index_parent_renamed");
 		TableNames.f_InsertLast("rebuild_fk_item");
 		TableNames.f_InsertLast("rebuild_fk_category");
 		TableNames.f_InsertLast("unique_add_migration");
@@ -197,6 +304,7 @@ namespace
 		TableNames.f_InsertLast("drop_constraint_test");
 		TableNames.f_InsertLast("drop_add_test");
 		TableNames.f_InsertLast("__mib_rebuild_old_drop_add_test");
+		TableNames.f_InsertLast("drop_redeclare_test");
 		TableNames.f_InsertLast("adopt_existing");
 		TableNames.f_InsertLast("adopt_later_marker");
 		TableNames.f_InsertLast("adopt_parent_codes");
@@ -448,6 +556,19 @@ namespace
 						DMibExpect(Privileges.m_Rows[0].m_Values[1].f_GetAsType<CStr>(), ==, CStr("false"));
 						DMibExpect(Privileges.m_Rows[0].m_Values[2].f_GetAsType<CStr>(), ==, CStr("true"));
 
+						// The owner of a sequence with the default privileges keeps SELECT and UPDATE, which setval needs, besides USAGE.
+						auto SequencePrivileges = co_await Version2Database.f_QueryRaw
+							(
+								CStr
+								(
+									"SELECT string_agg(Grant_.privilege_type, ',' ORDER BY Grant_.privilege_type) AS value FROM pg_class AS Sequence_ "
+									"CROSS JOIN LATERAL aclexplode(COALESCE(Sequence_.relacl, acldefault('s', Sequence_.relowner))) AS Grant_ "
+									"WHERE Sequence_.oid = pg_get_serial_sequence('rebuild_test', 'id')::regclass AND Grant_.grantee = Sequence_.relowner"
+								)
+							)
+						;
+						DMibExpect(SequencePrivileges.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("SELECT,UPDATE,USAGE"));
+
 						co_return {};
 					};
 
@@ -660,6 +781,107 @@ namespace
 
 						auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
 						DMibExpect(bool(ApplyResult), ==, false);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("CHECK removed without a rebuild is rejected") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_RemovedCheckV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_RemovedCheckSchemaVersions));
+						co_await Version2Database.f_Open();
+
+						auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+						DMibExpect(bool(ApplyResult), ==, false);
+						if (!ApplyResult)
+							DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("no longer declared") >= aint(0), ==, true);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Required column removed without a migration is rejected") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_OmittedRequiredColumnV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_OmittedRequiredColumnSchemaVersions));
+						co_await Version2Database.f_Open();
+
+						auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+						DMibExpect(bool(ApplyResult), ==, false);
+						if (!ApplyResult)
+							DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("no longer declared") >= aint(0), ==, true);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Required primary key removed without a migration is rejected") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_OmittedPrimaryKeyV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_OmittedPrimaryKeySchemaVersions));
+						co_await Version2Database.f_Open();
+
+						auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+						DMibExpect(bool(ApplyResult), ==, false);
+						if (!ApplyResult)
+							DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("no longer declared") >= aint(0), ==, true);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Renamed table keeps a unique index that a child foreign key uses") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_RenamedIndexV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+							co_await Version1Database.template f_Insert<NMib::NSQL::NTest::NDatabaseBackend::gc_InsertRenamedIndexParentV1>(CStr("parent"));
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_RenamedIndexSchemaVersions));
+						co_await Version2Database.f_Open();
+						co_await Version2Database.f_ApplySchema();
+
+						auto MissingParentResult = co_await Version2Database.template f_Insert<NMib::NSQL::NTest::NDatabaseBackend::gc_InsertRenamedIndexChildV2>(CStr("missing-parent"))
+							.f_Wrap()
+						;
+						DMibExpect(bool(MissingParentResult), ==, false);
+
+						co_await Version2Database.template f_Insert<NMib::NSQL::NTest::NDatabaseBackend::gc_InsertRenamedIndexChildV2>(CStr("parent"));
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Table renamed onto a dropped table moves its index to a rebuilt table") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_ReplacedTableV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+							co_await Version1Database.template f_Insert<NMib::NSQL::NTest::NDatabaseBackend::gc_InsertReplacedTableNewV1>(CStr("code"));
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_ReplacedTableSchemaVersions));
+						co_await Version2Database.f_Open();
+						co_await Version2Database.f_ApplySchema();
 
 						co_return {};
 					};
@@ -916,6 +1138,14 @@ namespace
 					};
 
 					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Drop column that the schema declares again") -> TCFuture<void>
+					{
+						co_await NMib::NSQL::NTest::NDatabaseBackend::fg_TestSqlDatabaseDropColumnRedeclared(fCreateBackend);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
 					DMibTestCategory("Same-shaped tables keep separate prepared statements") -> TCFuture<void>
 					{
 						co_await NMib::NSQL::NTest::NDatabaseBackend::fg_TestSqlDatabaseSameShapedTablePreparedCache(fCreateBackend);
@@ -951,6 +1181,14 @@ namespace
 					DMibTestCategory("Adoption keeps foreign key behavior") -> TCFuture<void>
 					{
 						co_await NMib::NSQL::NTest::NDatabaseBackend::fg_TestSqlDatabaseAdoptKeepsForeignKeyBehavior(fCreateBackend, true);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Adopting a parent keeps the foreign key of a tracked child") -> TCFuture<void>
+					{
+						co_await NMib::NSQL::NTest::NDatabaseBackend::fg_TestSqlDatabaseAdoptParentKeepsTrackedChildForeignKey(fCreateBackend);
 
 						co_return {};
 					};
@@ -1110,6 +1348,58 @@ namespace
 
 						auto Count = co_await Database.f_QueryRaw(NStr::CStr("SELECT count(*) AS value FROM adopt_partitioned"));
 						DMibExpect(Count.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+						co_return {};
+					};
+
+					DMibTestCategory("Adoption refuses a column type that converts values") -> TCFuture<void>
+					{
+						struct CCase
+						{
+							ch8 const *m_pCreateSql;
+							ch8 const *m_pInsertSql;
+							ch8 const *m_pExpectedValue;
+							bool m_bAdopted;
+						};
+
+						static constexpr CCase c_Cases[] =
+							{
+								{
+									"CREATE TABLE adopt_existing (id numeric PRIMARY KEY, value text NOT NULL)"
+									, "INSERT INTO adopt_existing (id, value) VALUES (12.75, 'seed')"
+									, "12.75:seed"
+									, false
+								}
+								,
+								{
+									"CREATE TABLE adopt_existing (id integer PRIMARY KEY, value varchar(20) NOT NULL)"
+									, "INSERT INTO adopt_existing (id, value) VALUES (7, 'seed')"
+									, "7:seed"
+									, true
+								}
+							}
+						;
+
+						for (auto const &Case : c_Cases)
+						{
+							DMibTestPath(NStr::CStr(Case.m_pCreateSql));
+
+							co_await fg_ResetPostgresBackendTestSchema(Client);
+							co_await Client(&CPostgresClientActor::f_Execute, NStr::CStr(Case.m_pCreateSql));
+							co_await Client(&CPostgresClientActor::f_Execute, NStr::CStr(Case.m_pInsertSql));
+
+							CSqlDatabaseClient Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_AdoptSchemaVersions));
+							co_await Database.f_Open();
+
+							auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+							DMibExpect(bool(ApplyResult), ==, Case.m_bAdopted);
+							if (!ApplyResult && !Case.m_bAdopted)
+								DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("would convert its values") >= aint(0), ==, true);
+
+							auto Value = co_await Database.f_QueryRaw(NStr::CStr("SELECT id::text || ':' || value AS value FROM adopt_existing"));
+							DMibAssert(Value.m_Rows.f_GetLen(), ==, umint(1));
+							DMibExpect(Value.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr(Case.m_pExpectedValue));
+						}
 
 						co_return {};
 					};
@@ -1478,6 +1768,172 @@ namespace
 
 						auto OrphanResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO fk_retarget_child (id, parent_id) VALUES (2, 1)")).f_Wrap();
 						DMibExpect(bool(OrphanResult), ==, false);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Foreign key of a dropped child is not replayed on a table renamed to its name") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&gc_DroppedChildV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+
+							co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO dropped_child_parent (id) VALUES (1)"));
+							co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO dropped_child (id, parent_id) VALUES (1, 1)"));
+							co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO dropped_child_replacement (id, parent_id) VALUES (1, 99)"));
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&gc_DroppedChildSchemaVersions));
+						co_await Version2Database.f_Open();
+						co_await Version2Database.f_ApplySchema();
+
+						CSqlRawResult ForeignKeys = co_await Version2Database.f_QueryRaw
+							(
+								CStr("SELECT count(*) AS value FROM pg_constraint WHERE contype = 'f' AND conrelid = 'dropped_child'::regclass")
+							)
+						;
+						DMibAssert(ForeignKeys.m_Rows.f_GetLen(), ==, umint(1));
+						DMibExpect(ForeignKeys.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(0));
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Rebuild refuses a table with a rewrite rule") -> TCFuture<void>
+					{
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&gc_FkRetargetV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+
+							co_await Version1Database.f_ExecuteRaw
+								(
+									CStr("CREATE RULE fk_retarget_a_audit AS ON INSERT TO fk_retarget_a DO ALSO INSERT INTO fk_retarget_b (id) VALUES (NEW.id)")
+								)
+							;
+							co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO fk_retarget_a (id) VALUES (1)"));
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&gc_FkRetargetSchemaVersions));
+						co_await Version2Database.f_Open();
+						auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+						DMibExpect(bool(ApplyResult), ==, false);
+						if (!ApplyResult)
+							DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("rewrite rules") >= aint(0), ==, true);
+
+						co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO fk_retarget_a (id) VALUES (2)"));
+						CSqlRawResult Audited = co_await Version2Database.f_QueryRaw(CStr("SELECT count(*) AS value FROM fk_retarget_b"));
+						DMibAssert(Audited.m_Rows.f_GetLen(), ==, umint(1));
+						DMibExpect(Audited.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(2));
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Renamed primary key, unique and foreign key constraints are renamed instead of added") -> TCFuture<void>
+					{
+						CStr V1VersionID = "renamed_primary_key_0001";
+						auto Plan = co_await fg_PostgresPlanSchemaMigration(gc_RenamedPrimaryKeySchemaVersions, &V1VersionID);
+						bool bRenames = false;
+						bool bRenamesUnique = false;
+						bool bRenamesForeignKey = false;
+						bool bAdds = false;
+						for (auto const &Statement : Plan.m_Statements)
+						{
+							bAdds = bAdds || Statement.f_Find("ADD CONSTRAINT") >= 0;
+							bRenames = bRenames || Statement.f_Find("RENAME CONSTRAINT \"renamed_primary_key_v1\" TO \"renamed_primary_key_v2\"") >= 0;
+							bRenamesUnique = bRenamesUnique || Statement.f_Find("RENAME CONSTRAINT \"renamed_unique_v1\" TO \"renamed_unique_v2\"") >= 0;
+							bRenamesForeignKey = bRenamesForeignKey || Statement.f_Find("RENAME CONSTRAINT \"renamed_foreign_key_v1\" TO \"renamed_foreign_key_v2\"") >= 0;
+						}
+						DMibExpect(bRenames, ==, true);
+						DMibExpect(bRenamesUnique, ==, true);
+						DMibExpect(bRenamesForeignKey, ==, true);
+						DMibExpect(bAdds, ==, false);
+
+						{
+							CSqlDatabaseClient Version1Database(fCreateBackend(&gc_RenamedPrimaryKeyV1SchemaVersions));
+							co_await Version1Database.f_Open();
+							co_await Version1Database.f_ApplySchema();
+							co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO renamed_primary_key_test (id, parent_id) VALUES (1, 1)"));
+						}
+
+						CSqlDatabaseClient Version2Database(fCreateBackend(&gc_RenamedPrimaryKeySchemaVersions));
+						co_await Version2Database.f_Open();
+						co_await Version2Database.f_ApplySchema();
+
+						CSqlRawResult PrimaryKey = co_await Version2Database.f_QueryRaw
+							(
+								CStr("SELECT conname::text FROM pg_constraint WHERE contype = 'p' AND conrelid = 'renamed_primary_key_test'::regclass")
+							)
+						;
+						DMibAssert(PrimaryKey.m_Rows.f_GetLen(), ==, umint(1));
+						DMibExpect(PrimaryKey.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("renamed_primary_key_v2"));
+
+						CSqlRawResult Unique = co_await Version2Database.f_QueryRaw
+							(
+								CStr("SELECT conname::text FROM pg_constraint WHERE contype = 'u' AND conrelid = 'renamed_primary_key_test'::regclass")
+							)
+						;
+						DMibAssert(Unique.m_Rows.f_GetLen(), ==, umint(1));
+						DMibExpect(Unique.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("renamed_unique_v2"));
+
+						CSqlRawResult ForeignKey = co_await Version2Database.f_QueryRaw
+							(
+								CStr("SELECT conname::text FROM pg_constraint WHERE contype = 'f' AND conrelid = 'renamed_primary_key_test'::regclass")
+							)
+						;
+						DMibAssert(ForeignKey.m_Rows.f_GetLen(), ==, umint(1));
+						DMibExpect(ForeignKey.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("renamed_foreign_key_v2"));
+
+						auto DuplicateResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO renamed_primary_key_test (id, parent_id) VALUES (1, 2)")).f_Wrap();
+						DMibExpect(bool(DuplicateResult), ==, false);
+
+						auto DuplicateUniqueResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO renamed_primary_key_test (id, parent_id) VALUES (2, 1)")).f_Wrap();
+						DMibExpect(bool(DuplicateUniqueResult), ==, false);
+
+						auto OrphanResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO renamed_primary_key_test (id, parent_id) VALUES (3, 99)")).f_Wrap();
+						DMibExpect(bool(OrphanResult), ==, false);
+
+						co_return {};
+					};
+
+					co_await fg_ResetPostgresBackendTestSchema(Client);
+					DMibTestCategory("Transaction scope that handled a failed statement rolls back to its savepoint") -> TCFuture<void>
+					{
+						CSqlDatabaseClient Database(fCreateBackend(&NMib::NSQL::NTest::NDatabaseBackend::gc_SchemaVersions));
+						co_await Database.f_Open();
+						co_await Database.f_ApplySchema();
+
+						auto Transaction = co_await Database.f_BeginTransaction();
+						co_await Transaction.f_ExecuteRaw(CStr("INSERT INTO people (id, email) VALUES (1001, 'scope-release-before@example.com')"));
+
+						auto ScopeResult = co_await Transaction.f_WithTransaction
+							(
+								[](CSqlTransaction _Transaction) -> TCFuture<void>
+								{
+									co_await _Transaction.f_ExecuteRaw(CStr("INSERT INTO people (id, email) VALUES (1002, 'scope-release-inside@example.com')"));
+
+									auto DuplicateResult = co_await _Transaction.f_ExecuteRaw(CStr("INSERT INTO people (id, email) VALUES (1001, 'scope-release-duplicate@example.com')"))
+										.f_Wrap()
+									;
+									DMibExpect(bool(DuplicateResult), ==, false);
+
+									co_return {};
+								}
+							)
+							.f_Wrap()
+						;
+						DMibExpect(bool(ScopeResult), ==, false);
+
+						co_await Transaction.f_ExecuteRaw(CStr("INSERT INTO people (id, email) VALUES (1003, 'scope-release-after@example.com')"));
+						co_await Transaction.f_Commit();
+
+						CSqlRawResult People = co_await Database.f_QueryRaw(CStr("SELECT id FROM people WHERE id IN (1001, 1002, 1003) ORDER BY id"));
+						DMibAssert(People.m_Rows.f_GetLen(), ==, umint(2));
+						DMibExpect(People.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1001));
+						DMibExpect(People.m_Rows[1].m_Values[0].f_GetAsType<int64>(), ==, int64(1003));
 
 						co_return {};
 					};

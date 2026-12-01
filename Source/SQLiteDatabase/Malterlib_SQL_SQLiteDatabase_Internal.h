@@ -298,7 +298,8 @@ namespace NMib::NSQL::NPrivate
 		NContainer::TCVector<CSqlSchemaMigrationDescription> mp_SchemaMigrations;
 		CSQLiteDatabaseBackendSettings mp_Settings;
 		bool mp_bSingleConnection = false;
-		umint mp_nOpening = 0; // Readers wait for these f_Open calls if the read pool is empty.
+		umint mp_nOpening = 0;                                              // Readers wait for these f_Open calls if the read pool is empty.
+		NContainer::TCVector<NConcurrency::TCPromise<void>> mp_OpenWaiters; // Read transactions waiting for f_Open, which take no read connection.
 		CSQLiteDatabasePool mp_WritePool;
 		CSQLiteDatabasePool mp_ReadPool;
 		NContainer::TCMap<CPreparedSelectStatementKey, CPreparedSelectCacheEntry> mp_PreparedSelectCache;

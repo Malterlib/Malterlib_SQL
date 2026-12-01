@@ -21,6 +21,9 @@ namespace NMib::NSQL
 			Category = ESqlErrorCategory::mc_ForeignKeyViolation;
 		else if (_Error.m_Code.f_StartsWith("23"))
 			Category = ESqlErrorCategory::mc_ConstraintViolation;
+		// A cardinality violation is how a single-row RETURNING mutation that matches several rows fails.
+		else if (_Error.m_Code == "21000")
+			Category = ESqlErrorCategory::mc_TooManyRows;
 		else if (_Error.m_Code == "40P01")
 		{
 			Category = ESqlErrorCategory::mc_Deadlock;
