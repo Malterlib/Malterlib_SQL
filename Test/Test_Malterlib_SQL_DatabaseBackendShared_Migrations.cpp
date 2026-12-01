@@ -619,6 +619,22 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			co_return {};
 		};
 
+		DMibTestCategory("Rebuild replaces a unique index that a child foreign key uses") -> NConcurrency::TCFuture<void>
+		{
+			CSqlDatabaseClient Version4Database(_fCreateBackend(&gc_RebuildKeepV4SchemaVersions));
+			co_await Version4Database.f_Open();
+			co_await Version4Database.f_ApplySchema();
+
+			auto MissingParentResult = co_await Version4Database.template f_Insert<gc_InsertRebuildKeepChild>(NStr::CStr("missing-parent")).f_Wrap();
+			DMibExpect(bool(MissingParentResult), ==, false);
+
+			co_await Version4Database.template f_Insert<gc_InsertRebuildKeepChild>(NStr::CStr("parent"));
+			CSqlRawResult Count = co_await Version4Database.f_QueryRaw(NStr::CStr("SELECT COUNT(*) FROM rebuild_keep_child"));
+			DMibExpect(Count.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(2));
+
+			co_return {};
+		};
+
 		co_return {};
 	}
 
@@ -1178,6 +1194,92 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			co_return {};
 		};
 
+		DMibTestCategory("Stored column the schema declares as generated") -> NConcurrency::TCFuture<void>
+		{
+			{
+				CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColV1SchemaVersions));
+				co_await Database.f_Open();
+				co_await Database.f_ApplySchema();
+
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("CREATE TABLE gen_col_test (id INTEGER PRIMARY KEY, value TEXT NOT NULL, value_lower TEXT)"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (id, value, value_lower) VALUES (1, 'ABC', 'stored')"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+			}
+
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColV1SchemaVersions));
+			co_await Database.f_Open();
+
+			auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, false);
+			if (!ApplyResult)
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("declares as generated") >= aint(0), ==, true);
+
+			auto StoredCount = co_await Database.f_QueryRaw(NStr::CStr("SELECT count(*) AS value FROM gen_col_test WHERE value_lower = 'stored'"));
+			DMibExpect(StoredCount.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+
+			co_return {};
+		};
+
+		DMibTestCategory("Generated column whose expression differs from the declared one") -> NConcurrency::TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				ch8 const *m_pGeneratedSql;
+				ch8 const *m_pExpectedValueLower;
+				bool m_bAdopted;
+			};
+
+			static constexpr CCase c_Cases[] =
+				{
+					{"Same expression spelled differently", "LOWER( value )", "abc", true}
+					, {"Different expression", "upper(value)", "ABC", false}
+				}
+			;
+
+			for (auto const &Case : c_Cases)
+			{
+				DMibTestPath(NStr::CStr(Case.m_pName));
+
+				{
+					CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColV1SchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ApplySchema();
+
+					co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+					co_await Database.f_ExecuteRaw
+						(
+							NStr::CStr::CFormat("CREATE TABLE gen_col_test (id INTEGER PRIMARY KEY, value TEXT NOT NULL, value_lower TEXT GENERATED ALWAYS AS ({}) STORED)")
+							<< Case.m_pGeneratedSql
+						)
+					;
+					co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (id, value) VALUES (1, 'ABC')"));
+					co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+				}
+
+				CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColV1SchemaVersions));
+				co_await Database.f_Open();
+
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, Case.m_bAdopted);
+				if (!ApplyResult && !Case.m_bAdopted)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("generates column 'value_lower'") >= aint(0), ==, true);
+
+				auto ValueLower = co_await Database.f_QueryRaw(NStr::CStr("SELECT value_lower AS value FROM gen_col_test WHERE id = 1"));
+				DMibAssert(ValueLower.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(ValueLower.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr(Case.m_pExpectedValueLower));
+
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+			}
+
+			co_return {};
+		};
+
 		DMibTestCategory("Foreign key whose actions differ from the declared one") -> NConcurrency::TCFuture<void>
 		{
 			// The fixture's live foreign key cascades deletes, but the declaration uses the default action.
@@ -1317,6 +1419,31 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		co_return {};
 	}
 
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseDropColumnRedeclared(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_DropRedeclareV1SchemaVersions));
+			co_await Version1Database.f_Open();
+			co_await Version1Database.f_ApplySchema();
+
+			co_await Version1Database.template f_Insert<gc_InsertDropRedeclareV1>(NStr::CStr("name-one"), NStr::CStr("high"));
+		}
+
+		CSqlDatabaseClient Version2Database(_fCreateBackend(&gc_DropRedeclareV2SchemaVersions));
+		co_await Version2Database.f_Open();
+		co_await Version2Database.f_ApplySchema();
+
+		DMibTestCategory("Dropped column declared again takes its default") -> NConcurrency::TCFuture<void>
+		{
+			auto Row = co_await Version2Database.template f_QueryOne<gc_SelectDropRedeclareV2ByName>(NStr::CStr("name-one"));
+			DMibExpect(Row.m_Priority, ==, int64(0))(ETestFlag_Aggregated);
+
+			co_return {};
+		};
+
+		co_return {};
+	}
+
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseForeignKeyRebuildMigration(FCreateBackend _fCreateBackend)
 	{
 		{
@@ -1344,6 +1471,64 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 
 			co_return {};
 		};
+
+		co_return {};
+	}
+
+	// The upgrade must leave the child's foreign keys as a fresh database at the target version has them.
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseParentRebuildChildForeignKeyChanges(FCreateBackend _fCreateBackend)
+	{
+		{
+			DMibTestPath("Child foreign key the target leaves out");
+
+			{
+				CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_FkVersion1SchemaVersions));
+				co_await Version1Database.f_Open();
+				co_await Version1Database.f_ApplySchema();
+
+				co_await Version1Database.template f_Insert<gc_InsertFkParent>(NStr::CStr("parent"));
+				co_await Version1Database.template f_Insert<gc_InsertFkChild>(int64(1));
+			}
+
+			CSqlDatabaseClient Version2Database(_fCreateBackend(&gc_FkChildKeyOmittedAfterParentRebuildSchemaVersions));
+			co_await Version2Database.f_Open();
+
+			auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, false);
+			if (!ApplyResult)
+			{
+				NStr::CStr Error = ApplyResult.f_GetExceptionStr();
+				DMibExpect(Error.f_Find("fk_child_parent_fk") >= aint(0), ==, true);
+				DMibExpect(Error.f_Find("no longer declared") >= aint(0), ==, true);
+			}
+
+			co_await Version2Database.f_ExecuteRaw(NStr::CStr("DROP TABLE fk_child"));
+			co_await Version2Database.f_ExecuteRaw(NStr::CStr("DROP TABLE fk_parent"));
+			co_await Version2Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+		}
+
+		{
+			DMibTestPath("Child foreign key the target renames");
+
+			{
+				CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_FkVersion1SchemaVersions));
+				co_await Version1Database.f_Open();
+				co_await Version1Database.f_ApplySchema();
+
+				co_await Version1Database.template f_Insert<gc_InsertFkParent>(NStr::CStr("parent"));
+				co_await Version1Database.template f_Insert<gc_InsertFkChild>(int64(1));
+			}
+
+			CSqlDatabaseClient Version2Database(_fCreateBackend(&gc_FkChildKeyRenamedAfterParentRebuildSchemaVersions));
+			co_await Version2Database.f_Open();
+			co_await Version2Database.f_ApplySchema();
+
+			umint nChildren = co_await Version2Database.template f_Count<gc_SelectFkChildByParent>(int64(1));
+			DMibExpect(nChildren, ==, umint(1));
+
+			auto OrphanResult = co_await Version2Database.template f_Insert<gc_InsertFkChild>(int64(999999)).f_Wrap();
+			DMibExpect(bool(OrphanResult), ==, false);
+		}
 
 		co_return {};
 	}
@@ -1476,6 +1661,40 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		co_return {};
 	}
 
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseAdoptParentKeepsTrackedChildForeignKey(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_AdoptForeignKeySchemaVersions));
+			co_await Database.f_Open();
+			co_await Database.f_ApplySchema();
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE adopt_fk_child"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+		}
+
+		{
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_AdoptForeignKeyParentLaterV1SchemaVersions));
+			co_await Database.f_Open();
+			co_await Database.f_ApplySchema();
+		}
+
+		CSqlDatabaseClient Database(_fCreateBackend(&gc_AdoptForeignKeyParentLaterSchemaVersions));
+		co_await Database.f_Open();
+		co_await Database.f_ApplySchema();
+
+		co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO adopt_fk_parent (tenant_id, id) VALUES (1, 1)"));
+		co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO adopt_fk_child (id, tenant_id, parent_id) VALUES (1, 1, 1)"));
+
+		auto OrphanResult = co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO adopt_fk_child (id, tenant_id, parent_id) VALUES (2, 1, 2)")).f_Wrap();
+		DMibExpect(bool(OrphanResult), ==, false);
+
+		co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE adopt_fk_child"));
+		co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE adopt_fk_parent"));
+		co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+
+		co_return {};
+	}
+
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRejectsViewNamedLikeTable(FCreateBackend _fCreateBackend)
 	{
 		{
@@ -1511,10 +1730,15 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		CSqlDatabaseClient Version2Database(_fCreateBackend(&gc_FkParentDropSchemaVersions));
 		co_await Version2Database.f_Open();
 
+		// SQLite keeps the child's foreign key in the planned schema and rejects the version for leaving it out without a rebuild.
+		// PostgreSQL drops the key with its parent, and the drop itself is rejected.
 		auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
 		DMibExpect(bool(ApplyResult), ==, false);
 		if (!ApplyResult)
-			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("fk_parent") >= aint(0), ==, true);
+		{
+			NStr::CStr Error = ApplyResult.f_GetExceptionStr();
+			DMibExpect(Error.f_Find("fk_parent") >= aint(0) || Error.f_Find("fk_child_parent_fk") >= aint(0), ==, true);
+		}
 
 		co_await Version2Database.f_ExecuteRaw(NStr::CStr("INSERT INTO fk_parent (name) VALUES ('parent')"));
 		co_await Version2Database.f_ExecuteRaw(NStr::CStr("INSERT INTO fk_child (parent_id) VALUES (1)"));

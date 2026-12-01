@@ -75,6 +75,68 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			co_return {};
 		}
 
+		auto fg_TestSqlTransactionScopeInsertThenRunScope
+			(
+				CSqlTransaction _Transaction
+				, NConcurrency::TCActor<CTestSqlScopeRunner> _Runner
+				, NStr::CStr _OuterEmail
+				, NStr::CStr _Email
+				, NConcurrency::TCPromise<void> _Inserted
+				, NConcurrency::TCFuture<void> _Continue
+			)
+			-> NConcurrency::TCFuture<void>
+		{
+			co_await _Transaction.f_Insert<gc_InsertPerson>(fg_Move(_OuterEmail));
+			co_await _Runner(&CTestSqlScopeRunner::f_RunScope, fg_Move(_Transaction), fg_Move(_Email), fg_Move(_Inserted), fg_Move(_Continue));
+
+			co_return {};
+		}
+
+		auto fg_TestSqlTransactionScopeInsertWaitInsert
+			(
+				CSqlTransaction _Transaction
+				, NStr::CStr _FirstEmail
+				, NStr::CStr _SecondEmail
+				, NConcurrency::TCPromise<void> _Inserted
+				, NConcurrency::TCFuture<void> _Continue
+			)
+			-> NConcurrency::TCFuture<void>
+		{
+			co_await _Transaction.f_Insert<gc_InsertPerson>(fg_Move(_FirstEmail));
+			_Inserted.f_SetResult();
+			co_await fg_Move(_Continue);
+			co_await _Transaction.f_Insert<gc_InsertPerson>(fg_Move(_SecondEmail));
+
+			co_return {};
+		}
+
+		// Fails while the inner scope it started still runs, as when the outer scope gives up on the inner scope after a timeout.
+		auto fg_TestSqlTransactionScopeFailWithInnerOpen
+			(
+				CSqlTransaction _Transaction
+				, NStr::CStr _FirstEmail
+				, NStr::CStr _SecondEmail
+				, NConcurrency::TCPromise<void> _InnerDone
+				, NConcurrency::TCFuture<void> _Continue
+			)
+			-> NConcurrency::TCFuture<void>
+		{
+			NConcurrency::TCPromise<void> Inserted;
+			auto InsertedFuture = Inserted.f_Future();
+			_Transaction.f_WithTransaction
+				(
+					[FirstEmail = fg_Move(_FirstEmail), SecondEmail = fg_Move(_SecondEmail), Inserted, Continue = fg_Move(_Continue)](CSqlTransaction _InnerTransaction) mutable
+					{
+						return fg_TestSqlTransactionScopeInsertWaitInsert(fg_Move(_InnerTransaction), fg_Move(FirstEmail), fg_Move(SecondEmail), fg_Move(Inserted), fg_Move(Continue));
+					}
+				)
+				> fg_Move(_InnerDone)
+			;
+			co_await fg_Move(InsertedFuture);
+
+			co_return DMibErrorInstance("SQL transaction scope failing with an open inner scope test");
+		}
+
 		NConcurrency::TCFuture<void> fg_TestSqlTransactionScopeRollback(CSqlTransaction _Transaction, NStr::CStr _Email)
 		{
 			co_await _Transaction.f_Insert<gc_InsertPerson>(fg_Move(_Email));
@@ -506,7 +568,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 				;
 				co_await fg_Move(SecondInsertedFuture);
 
-				// Releasing an outer savepoint also releases inner savepoints, leaving the inner scope unable to roll back.
+				// Releasing an outer savepoint also releases inner savepoints, leaving the inner scope unable to roll back. The outer scope fails and rolls back instead.
 				FirstContinue.f_SetResult();
 				auto FirstResult = co_await fg_Move(FirstScope).f_Wrap();
 				DMibExpect(bool(FirstResult), ==, false);
@@ -517,16 +579,19 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 				auto SecondResult = co_await fg_Move(SecondScope).f_Wrap();
 				DMibExpect(bool(SecondResult), ==, false);
 				if (!SecondResult)
-					DMibExpect(SecondResult.f_GetExceptionStr().f_Find("SQL transaction scope overlap test") >= aint(0), ==, true);
+					DMibExpect(SecondResult.f_GetExceptionStr().f_Find("already ended") >= aint(0), ==, true);
 
-				DMibExpect(co_await Transaction.template f_Exists<gc_SelectPersonByEmail>(FirstEmail), ==, true);
-				DMibExpect(co_await Transaction.template f_Exists<gc_SelectPersonByEmail>(SecondEmail), ==, false);
+				// Once both scopes have ended, the transaction can commit without their work.
+				co_await Transaction.f_Commit();
 
-				co_await Transaction.f_Rollback();
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(FirstEmail), ==, false);
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(SecondEmail), ==, false);
 			}
 
 			{
-				DMibTestPath("Scope whose savepoint an enclosing savepoint ended");
+				DMibTestPath("Releasing a savepoint that encloses a running scope");
+
+				NStr::CStr Email("transaction-scope-in-released-savepoint@example.com");
 
 				auto Transaction = co_await _Database.f_BeginTransaction();
 				NStr::CStr Savepoint = co_await Transaction.f_CreateSavepoint();
@@ -536,23 +601,54 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 				auto InsertedFuture = Inserted.f_Future();
 				auto Scope = Transaction.f_WithTransaction
 					(
-						[Inserted, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable
+						[Email, Inserted, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable
 						{
-							return fg_TestSqlTransactionScopeInsertAndWait
-								(
-									fg_Move(_Transaction)
-									, NStr::CStr("transaction-scope-ended-by-savepoint@example.com")
-									, fg_Move(Inserted)
-									, fg_Move(ContinueFuture)
-									, false
-								)
-							;
+							return fg_TestSqlTransactionScopeInsertAndWait(fg_Move(_Transaction), fg_Move(Email), fg_Move(Inserted), fg_Move(ContinueFuture), true);
 						}
 					)
 				;
 				co_await fg_Move(InsertedFuture);
 
+				auto ReleaseResult = co_await Transaction.f_ReleaseSavepoint(Savepoint).f_Wrap();
+				DMibExpect(bool(ReleaseResult), ==, false);
+				if (!ReleaseResult)
+					DMibExpect(ReleaseResult.f_GetExceptionStr().f_Find("still running") >= aint(0), ==, true);
+
+				// The refused release leaves the scope's savepoint, so the failing scope still rolls back its insert.
+				Continue.f_SetResult();
+				auto ScopeResult = co_await fg_Move(Scope).f_Wrap();
+				DMibExpect(bool(ScopeResult), ==, false);
+				if (!ScopeResult)
+					DMibExpect(ScopeResult.f_GetExceptionStr().f_Find("overlap test") >= aint(0), ==, true);
+
 				co_await Transaction.f_ReleaseSavepoint(Savepoint);
+				co_await Transaction.f_Commit();
+
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(Email), ==, false);
+			}
+
+			{
+				DMibTestPath("Rolling back to a savepoint that encloses a running scope");
+
+				NStr::CStr Email("transaction-scope-in-rolled-back-savepoint@example.com");
+
+				auto Transaction = co_await _Database.f_BeginTransaction();
+				NStr::CStr Savepoint = co_await Transaction.f_CreateSavepoint();
+
+				NConcurrency::TCPromise<void> Inserted;
+				NConcurrency::TCPromise<void> Continue;
+				auto InsertedFuture = Inserted.f_Future();
+				auto Scope = Transaction.f_WithTransaction
+					(
+						[Email, Inserted, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable
+						{
+							return fg_TestSqlTransactionScopeInsertAndWait(fg_Move(_Transaction), fg_Move(Email), fg_Move(Inserted), fg_Move(ContinueFuture), false);
+						}
+					)
+				;
+				co_await fg_Move(InsertedFuture);
+
+				co_await Transaction.f_RollbackToSavepoint(Savepoint);
 
 				Continue.f_SetResult();
 				auto ScopeResult = co_await fg_Move(Scope).f_Wrap();
@@ -560,7 +656,10 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 				if (!ScopeResult)
 					DMibExpect(ScopeResult.f_GetExceptionStr().f_Find("already ended") >= aint(0), ==, true);
 
-				co_await Transaction.f_Rollback();
+				co_await Transaction.f_ReleaseSavepoint(Savepoint);
+				co_await Transaction.f_Commit();
+
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(Email), ==, false);
 			}
 
 			co_return {};
@@ -568,6 +667,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 
 		DMibTestCategory("Transaction scope abandoned by its actor rolls back") -> NConcurrency::TCFuture<void>
 		{
+			NStr::CStr OuterEmail("transaction-scope-abandoned-outer@example.com");
 			NStr::CStr Email("transaction-scope-abandoned@example.com");
 
 			auto Transaction = co_await _Database.f_BeginTransaction();
@@ -577,11 +677,21 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			NConcurrency::TCPromise<void> Continue;
 			auto InsertedFuture = Inserted.f_Future();
 
+			// The outer scope can end before the abandoned inner scope's cleanup runs. Its rollback must still discard both inserts.
 			auto OuterScope = Transaction.f_WithTransaction
 				(
-					[Runner, Email, Inserted, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable -> NConcurrency::TCFuture<void>
+					[Runner, OuterEmail, Email, Inserted, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable -> NConcurrency::TCFuture<void>
 					{
-						return Runner(&CTestSqlScopeRunner::f_RunScope, fg_Move(_Transaction), fg_Move(Email), fg_Move(Inserted), fg_Move(ContinueFuture));
+						return fg_TestSqlTransactionScopeInsertThenRunScope
+							(
+								fg_Move(_Transaction)
+								, fg_Move(Runner)
+								, fg_Move(OuterEmail)
+								, fg_Move(Email)
+								, fg_Move(Inserted)
+								, fg_Move(ContinueFuture)
+							)
+						;
 					}
 				)
 			;
@@ -594,9 +704,119 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 
 			co_await Transaction.f_Commit();
 
+			DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(OuterEmail), ==, false);
 			DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(Email), ==, false);
 
 			Continue.f_SetResult();
+
+			co_return {};
+		};
+
+		DMibTestCategory("Commit fails while a transaction scope is open") -> NConcurrency::TCFuture<void>
+		{
+			NStr::CStr Email("transaction-scope-open-commit@example.com");
+
+			auto Transaction = co_await _Database.f_BeginTransaction();
+
+			NConcurrency::TCPromise<void> Inserted;
+			NConcurrency::TCPromise<void> Continue;
+			auto InsertedFuture = Inserted.f_Future();
+			auto Scope = Transaction.f_WithTransaction
+				(
+					[Email, Inserted, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable
+					{
+						return fg_TestSqlTransactionScopeInsertAndWait(fg_Move(_Transaction), fg_Move(Email), fg_Move(Inserted), fg_Move(ContinueFuture), true);
+					}
+				)
+			;
+			co_await fg_Move(InsertedFuture);
+
+			auto CommitResult = co_await Transaction.f_Commit().f_Wrap();
+			DMibExpect(bool(CommitResult), ==, false);
+			if (!CommitResult)
+				DMibExpect(CommitResult.f_GetExceptionStr().f_Find("scope is open") >= aint(0), ==, true);
+
+			Continue.f_SetResult();
+			auto ScopeResult = co_await fg_Move(Scope).f_Wrap();
+			DMibExpect(bool(ScopeResult), ==, false);
+
+			co_await Transaction.f_Rollback();
+
+			DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(Email), ==, false);
+
+			co_return {};
+		};
+
+		DMibTestCategory("Transaction scope that an enclosing rollback ended stops running") -> NConcurrency::TCFuture<void>
+		{
+			{
+				DMibTestPath("Insert after the enclosing rollback");
+
+				NStr::CStr FirstEmail("transaction-scope-ended-insert-first@example.com");
+				NStr::CStr SecondEmail("transaction-scope-ended-insert-second@example.com");
+
+				auto Transaction = co_await _Database.f_BeginTransaction();
+
+				NConcurrency::TCPromise<void> InnerDone;
+				NConcurrency::TCPromise<void> Continue;
+				auto InnerDoneFuture = InnerDone.f_Future();
+				auto OuterResult = co_await Transaction.f_WithTransaction
+					(
+						[FirstEmail, SecondEmail, InnerDone, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable
+						{
+							return fg_TestSqlTransactionScopeFailWithInnerOpen(fg_Move(_Transaction), fg_Move(FirstEmail), fg_Move(SecondEmail), fg_Move(InnerDone), fg_Move(ContinueFuture));
+						}
+					)
+					.f_Wrap()
+				;
+				DMibExpect(bool(OuterResult), ==, false);
+
+				Continue.f_SetResult();
+				auto InnerResult = co_await fg_Move(InnerDoneFuture).f_Wrap();
+				DMibExpect(bool(InnerResult), ==, false);
+
+				co_await Transaction.f_Commit();
+
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(FirstEmail), ==, false);
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(SecondEmail), ==, false);
+			}
+
+			{
+				DMibTestPath("Commit while the inner scope still runs");
+
+				NStr::CStr FirstEmail("transaction-scope-ended-commit-first@example.com");
+				NStr::CStr SecondEmail("transaction-scope-ended-commit-second@example.com");
+
+				auto Transaction = co_await _Database.f_BeginTransaction();
+
+				NConcurrency::TCPromise<void> InnerDone;
+				NConcurrency::TCPromise<void> Continue;
+				auto InnerDoneFuture = InnerDone.f_Future();
+				auto OuterResult = co_await Transaction.f_WithTransaction
+					(
+						[FirstEmail, SecondEmail, InnerDone, ContinueFuture = Continue.f_Future()](CSqlTransaction _Transaction) mutable
+						{
+							return fg_TestSqlTransactionScopeFailWithInnerOpen(fg_Move(_Transaction), fg_Move(FirstEmail), fg_Move(SecondEmail), fg_Move(InnerDone), fg_Move(ContinueFuture));
+						}
+					)
+					.f_Wrap()
+				;
+				DMibExpect(bool(OuterResult), ==, false);
+
+				auto CommitResult = co_await Transaction.f_Commit().f_Wrap();
+				DMibExpect(bool(CommitResult), ==, false);
+				if (!CommitResult)
+					DMibExpect(CommitResult.f_GetExceptionStr().f_Find("scope is open") >= aint(0), ==, true);
+
+				Continue.f_SetResult();
+				auto InnerResult = co_await fg_Move(InnerDoneFuture).f_Wrap();
+				DMibExpect(bool(InnerResult), ==, false);
+
+				co_await Transaction.f_Rollback();
+
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(FirstEmail), ==, false);
+				DMibExpect(co_await _Database.template f_Exists<gc_SelectPersonByEmail>(SecondEmail), ==, false);
+			}
 
 			co_return {};
 		};

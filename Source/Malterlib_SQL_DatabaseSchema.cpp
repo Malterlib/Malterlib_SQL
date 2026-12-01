@@ -399,9 +399,11 @@ namespace NMib::NSQL::NPrivate
 			if (!_bQuoted)
 			{
 				NStr::CStr Token = fg_PostgresFoldIdentifier(NStr::CStr(pSql + _iStart, _iEnd - _iStart));
+				// SQLite reads a PostgreSQL keyword that is not one of its own, such as user, as a name.
+				bool bKeywordInDialect = _bPostgres || sqlite3_keyword_check(Token.f_GetStr(), int(Token.f_GetLen()));
 				for (ch8 const *pKeyword : gc_PostgresQuotedKeywords)
 				{
-					if (Token == pKeyword)
+					if (bKeywordInDialect && Token == pKeyword)
 						return false;
 				}
 				for (ch8 const *pKeyword : gc_SqlSyntaxColumnNameKeywords)

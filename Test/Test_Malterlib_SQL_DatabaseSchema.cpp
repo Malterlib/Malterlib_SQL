@@ -54,6 +54,26 @@ namespace
 		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_DropCheckSchemaVersions, &_CurrentVersionID);
 	}
 
+	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanPostgresDropColumnRemovedCheck(NStr::CStr _CurrentVersionID)
+	{
+		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_DropColumnRemovedCheckSchemaVersions, &_CurrentVersionID);
+	}
+
+	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanPostgresRenameColumnRemovedCheck(NStr::CStr _CurrentVersionID)
+	{
+		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_RenameColumnRemovedCheckSchemaVersions, &_CurrentVersionID);
+	}
+
+	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanPostgresChildRenameAfterParentRebuild(NStr::CStr _CurrentVersionID)
+	{
+		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_FkChildRenameAfterParentRebuildSchemaVersions, &_CurrentVersionID);
+	}
+
+	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanPostgresRenamedCheck(NStr::CStr _CurrentVersionID)
+	{
+		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_RenamedCheckSchemaVersions, &_CurrentVersionID);
+	}
+
 	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanPostgresMigration(NStr::CStr _CurrentVersionID)
 	{
 		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_RebuildThenRenameSchemaVersions, &_CurrentVersionID);
@@ -669,6 +689,33 @@ namespace
 			co_return {};
 		};
 
+		DMibTestSuite("PostgreSQL plan rejects removing a CHECK that a column drop or rename keeps") -> NConcurrency::TCFuture<void>
+		{
+			{
+				DMibTestPath("Drop column");
+				auto Plan = co_await fg_PlanPostgresDropColumnRemovedCheck("drop_column_removed_check_0001").f_Wrap();
+				DMibExpect(bool(Plan), ==, false);
+				if (!Plan)
+					DMibExpect(Plan.f_GetExceptionStr().f_Find("no longer declared") >= aint(0), ==, true);
+			}
+
+			{
+				DMibTestPath("Rename column");
+				auto Plan = co_await fg_PlanPostgresRenameColumnRemovedCheck("renamed_check_0001").f_Wrap();
+				DMibExpect(bool(Plan), ==, false);
+				if (!Plan)
+					DMibExpect(Plan.f_GetExceptionStr().f_Find("no longer declared") >= aint(0), ==, true);
+			}
+
+			{
+				DMibTestPath("Rename column keeping the CHECK");
+				auto Plan = co_await fg_PlanPostgresRenamedCheck("renamed_check_0001").f_Wrap();
+				DMibExpect(bool(Plan), ==, true);
+			}
+
+			co_return {};
+		};
+
 		DMibTestSuite("Plans drop the indexes a version removes") -> NConcurrency::TCFuture<void>
 		{
 			auto fHasStatement = [](CSqlSchemaMigrationPlan const &_Plan, CStr const &_Statement)
@@ -717,14 +764,30 @@ namespace
 			CStr VersionID("fk_0001");
 			{
 				DMibTestPath("Child column renamed");
-				CSqlSchemaMigrationPlan Plan = co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_FkChildRenameAfterParentRebuildSchemaVersions, &VersionID);
-				DMibExpect
-					(
-						fFindAddChildForeignKey(Plan)
-						, ==
-						, CStr("ALTER TABLE \"fk_child\" ADD CONSTRAINT \"fk_child_parent_fk\" FOREIGN KEY (\"owner_id\") REFERENCES \"fk_parent\" (\"id\") ON DELETE CASCADE")
-					)
-				;
+
+				// The target leaves out the child's key, which the rebuild must not keep, as an upgrade without the rebuild does not.
+				auto Plan = co_await fg_PlanPostgresChildRenameAfterParentRebuild(VersionID).f_Wrap();
+				DMibExpect(bool(Plan), ==, false);
+				if (!Plan)
+					DMibExpect(Plan.f_GetExceptionStr().f_Find("no longer declared") >= aint(0), ==, true);
+			}
+			{
+				DMibTestPath("Child key renamed");
+				CSqlSchemaMigrationPlan Plan = co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_FkChildKeyRenamedAfterParentRebuildSchemaVersions, &VersionID);
+
+				umint nAddRenamedForeignKeys = 0;
+				bool bRenamesForeignKey = false;
+				for (auto const &Statement : Plan.m_Statements)
+				{
+					if (Statement.f_Find("ADD CONSTRAINT \"fk_child_parent_renamed_fk\"") >= 0)
+						++nAddRenamedForeignKeys;
+					if (Statement == "ALTER TABLE \"fk_child\" RENAME CONSTRAINT \"fk_child_parent_fk\" TO \"fk_child_parent_renamed_fk\"")
+						bRenamesForeignKey = true;
+				}
+
+				DMibExpect(fFindAddChildForeignKey(Plan).f_Find("ALTER TABLE \"fk_child\"") >= 0, ==, true);
+				DMibExpect(bRenamesForeignKey, ==, true);
+				DMibExpect(nAddRenamedForeignKeys, ==, umint(0));
 			}
 			{
 				DMibTestPath("Child column dropped");
@@ -781,6 +844,8 @@ namespace
 			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER UPDATE OF ignore ON x BEGIN SELECT 1; END", "ignore"), ==, true);
 			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER UPDATE OF a, \"b\"\"c\", [d] , match ON x BEGIN SELECT 1; END", "match"), ==, true);
 			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t BEFORE INSERT ON x BEGIN SELECT RAISE(IGNORE); END", "ignore"), ==, false);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER INSERT ON x BEGIN INSERT INTO y SELECT user FROM events; END", "user"), ==, true);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsPostgresColumn("SELECT user FROM events", "user"), ==, false);
 			DMibExpect(fg_SqlTextRenameIdentifier("CASE WHEN \"end\" THEN 1 END", "end", "finish"), ==, CStr("CASE WHEN \"finish\" THEN 1 END"));
 			DMibExpect(fg_SqlTextRenameIdentifier("code || E'\\'code'", "code", "label"), ==, CStr("label || E'\\'code'"));
 			DMibExpect(fg_SqlTextRenameIdentifier("amount -- note\ramount + 1", "amount", "total"), ==, CStr("total -- note\rtotal + 1"));
@@ -941,7 +1006,7 @@ namespace
 					(
 						UpgradeSqlitePlan.m_Statements[8]
 						, ==
-						, "UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = '__mib_rebuild_old_users'), 0)) WHERE name = 'users'"
+						, "UPDATE main.sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM main.sqlite_sequence WHERE name = '__mib_rebuild_old_users'), 0)) WHERE name = 'users'"
 					)
 				;
 				DMibExpect
@@ -1037,6 +1102,23 @@ namespace
 			}
 			DMibExpect(bDropAddRecreatesWithNote, ==, true);
 			DMibExpect(bDropAddHasAddNote, ==, false);
+
+			CStr DropRedeclareVersion1ID("drop_redeclare_0001");
+			CSqlSchemaMigrationPlan DropRedeclareSqlitePlan = co_await fg_SqlitePlanSchemaMigration(NDatabaseBackend::gc_DropRedeclareV2SchemaVersions, &DropRedeclareVersion1ID);
+			DMibExpect(DropRedeclareSqlitePlan.m_Warnings.f_GetLen(), ==, umint(0));
+
+			bool bDropRedeclareCopiesName = false;
+			bool bDropRedeclareCopiesPriority = false;
+			for (auto const &Statement : DropRedeclareSqlitePlan.m_Statements)
+			{
+				if (!Statement.f_StartsWith("INSERT OR ABORT INTO \"drop_redeclare_test\""))
+					continue;
+
+				bDropRedeclareCopiesName = bDropRedeclareCopiesName || Statement.f_Find("\"name\"") >= aint(0);
+				bDropRedeclareCopiesPriority = bDropRedeclareCopiesPriority || Statement.f_Find("\"priority\"") >= aint(0);
+			}
+			DMibExpect(bDropRedeclareCopiesName, ==, true);
+			DMibExpect(bDropRedeclareCopiesPriority, ==, false);
 
 			// SQLite rewrites the child reference when the parent is renamed.
 			CStr RenameRefVersion1ID("rename_ref_0001");

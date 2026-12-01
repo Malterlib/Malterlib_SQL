@@ -168,6 +168,9 @@ namespace NMib::NSQL::NPrivate
 
 	// For UPDATE or DELETE RETURNING, _Sql must make the server reject multiple matches.
 	// Checking the result after execution could report an error after a standalone mutation has committed.
+	// The returned value is decoded after a standalone mutation commits. fg_PostgresAppendReturningColumn moves the range and finiteness checks of the
+	// mapped field into the statement. Any other value the client cannot decode, such as a JSON integer beyond int64 written outside the ORM, is reported
+	// after the change is applied.
 	auto fg_PostgresExecuteReturningValue(NConcurrency::TCActor<CPostgresClientActor> _Client, NStr::CStr _Sql, NContainer::TCVector<CPostgresValue> _Values, CSqlRowFieldMapping _Field)
 		-> NConcurrency::TCFuture<CSqlValue>
 	{
@@ -434,14 +437,31 @@ namespace NMib::NSQL::NPrivate
 		return Sql;
 	}
 
-	// A column drop can remove any CHECK. CHECK descriptions omit their referenced columns, so none can safely remain tracked.
+	NStr::CStr fg_PostgresRenameConstraintSql(CSqlTableDescription const &_Table, NStr::CStr const &_OldName, NStr::CStr const &_NewName)
+	{
+		NStr::CStr Sql;
+		{
+			NStr::CStr::CAppender Appender(Sql);
+			Appender += "ALTER TABLE ";
+			fg_PostgresAppendQuotedIdentifier(Appender, _Table.f_Name());
+			Appender += " RENAME CONSTRAINT ";
+			fg_PostgresAppendQuotedIdentifier(Appender, _OldName);
+			Appender += " TO ";
+			fg_PostgresAppendQuotedIdentifier(Appender, _NewName);
+		}
+
+		return Sql;
+	}
+
+	// PostgreSQL drops a CHECK whose expression mentions the dropped column and keeps enforcing the others, so those stay tracked.
 	void fg_PostgresRemoveConstraintsForColumn(CSqlTableDescription &_Table, NStr::CStr const &_ColumnName)
 	{
 		for (umint iConstraint = _Table.m_Constraints.f_GetLen(); iConstraint-- > 0;)
 		{
-			bool bReferencesColumn = _Table.m_Constraints[iConstraint].m_Type == ESqlConstraintType::mc_Check;
+			auto const &Constraint = _Table.m_Constraints[iConstraint];
+			bool bReferencesColumn = Constraint.m_Type == ESqlConstraintType::mc_Check && NPrivate::fg_SqlTextMentionsPostgresColumn(Constraint.f_CheckSql(), _ColumnName);
 
-			for (NStr::CStr const *pColumn : _Table.m_Constraints[iConstraint].m_Columns)
+			for (NStr::CStr const *pColumn : Constraint.m_Columns)
 			{
 				if (pColumn && *pColumn == _ColumnName)
 				{
@@ -502,6 +522,41 @@ namespace NMib::NSQL::NPrivate
 		}
 
 		return Table;
+	}
+
+	// Constraint names are unique per table. A declaration using the child's foreign key name replaces that key regardless of type or target.
+	bool fg_PostgresSchemaDeclaresConstraint(CSqlSchemaVersionDescription const &_Schema, NStr::CStr const &_ChildTable, NStr::CStr const &_ConstraintName)
+	{
+		for (auto const &Table : _Schema.m_Database.m_Tables)
+		{
+			if (Table.f_Name() != _ChildTable)
+				continue;
+
+			for (auto const &Constraint : Table.m_Constraints)
+			{
+				if (Constraint.f_Name() == _ConstraintName)
+					return true;
+			}
+		}
+
+		return false;
+	}
+
+	// Returns the name that the operations after _Operation give the table, or an empty string when one of them drops it. _Operation belongs to _Migration.
+	NStr::CStr fg_PostgresTableNameAfterMigration(CSqlSchemaMigrationDescription const &_Migration, CSqlSchemaMigrationOperationDescription const &_Operation, NStr::CStr const &_TableName)
+	{
+		NStr::CStr TableName = _TableName;
+		umint iOperation = umint(&_Operation - _Migration.m_Operations.f_GetArray());
+		for (umint iLater = iOperation + 1; iLater < _Migration.m_Operations.f_GetLen(); ++iLater)
+		{
+			auto const &Later = _Migration.m_Operations[iLater];
+			if (Later.m_Type == ESqlSchemaMigrationOperationType::mc_RenameTable && *Later.m_pOldName == TableName)
+				TableName = *Later.m_pNewName;
+			else if (Later.m_Type == ESqlSchemaMigrationOperationType::mc_DropTable && *Later.m_pTableName == TableName)
+				return {};
+		}
+
+		return TableName;
 	}
 
 	void fg_PostgresApplyMigrationOperationToPlannedSchema
@@ -571,13 +626,17 @@ namespace NMib::NSQL::NPrivate
 					Column.m_pNonPortableOptions = pOptionsCopy->f_GetArray();
 				}
 
-				// PostgreSQL rewrites CHECK expressions when a column is renamed. The declared text needs the same rename.
-				for (umint iConstraint = pTable->m_Constraints.f_GetLen(); iConstraint-- > 0;)
+				// PostgreSQL rewrites CHECK expressions when a column is renamed and keeps enforcing them. The tracked text needs the same rename.
+				for (auto &Constraint : pTable->m_Constraints)
 				{
-					if (pTable->m_Constraints[iConstraint].m_Type != ESqlConstraintType::mc_Check)
+					if (Constraint.m_Type != ESqlConstraintType::mc_Check)
 						continue;
 
-					pTable->m_Constraints.f_Remove(iConstraint);
+					NStr::CStr Renamed = NPrivate::fg_SqlTextRenameIdentifier(Constraint.f_CheckSql(), *_Operation.m_pOldName, *_Operation.m_pNewName);
+					if (Renamed == Constraint.f_CheckSql())
+						continue;
+
+					Constraint.m_pCheckSql = o_Storage.m_Strings.f_InsertLast(NStorage::TCUniquePointer<NStr::CStr>(fg_Construct(fg_Move(Renamed)))).f_Get();
 				}
 			}
 
@@ -630,13 +689,20 @@ namespace NMib::NSQL::NPrivate
 				}
 			}
 
-			// Rebuilding drops child foreign keys. The additive pass restores declared keys after all migration operations.
+			// Rebuilding drops child foreign keys. After all migration operations, the additive pass installs a key that the child's final table declares
+			// under the key's name, and the restore replays the other keys. The planned schema keeps the replayed keys, so the additive pass refuses a
+			// key that the target leaves out as no longer declared, as it does without the rebuild, and renames a key that the target declares under
+			// another name.
 			for (auto &Table : _Schema.m_Database.m_Tables)
 			{
+				NStr::CStr FinalTableName = fg_PostgresTableNameAfterMigration(_Migration, _Operation, Table.f_Name());
 				for (umint iConstraint = Table.m_Constraints.f_GetLen(); iConstraint-- > 0;)
 				{
 					auto const &Constraint = Table.m_Constraints[iConstraint];
-					if (Constraint.m_Type == ESqlConstraintType::mc_ForeignKey && Constraint.f_ReferencedTable() == *_Operation.m_pTableName)
+					if (Constraint.m_Type != ESqlConstraintType::mc_ForeignKey || Constraint.f_ReferencedTable() != *_Operation.m_pTableName)
+						continue;
+
+					if (!FinalTableName.f_IsEmpty() && fg_PostgresSchemaDeclaresConstraint(_TargetSchema, FinalTableName, Constraint.f_Name()))
 						Table.m_Constraints.f_Remove(iConstraint);
 				}
 			}
@@ -670,6 +736,32 @@ namespace NMib::NSQL::NPrivate
 		}
 
 		return false;
+	}
+
+	// A version that only renames a primary key, UNIQUE or foreign key constraint must rename the live constraint. A second primary key fails, and a
+	// second UNIQUE or foreign key constraint leaves the old one holding the old name, with the backing index of a UNIQUE constraint, so a later version
+	// that declares that name again fails.
+	// A renamed CHECK gets a second copy, which enforces the same rule and is dropped by name before that name is added again.
+	// A table declares each rule once, so at most one declared constraint matches a tracked one missing by name. A UNIQUE constraint on the primary key
+	// columns repeats the key, and CREATE TABLE leaves it out.
+	auto fg_PostgresRenamedConstraint(CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable, CSqlConstraintDescription const &_Constraint)
+		-> CSqlConstraintDescription const *
+	{
+		if (!_pPreviousTable || _Constraint.m_Type == ESqlConstraintType::mc_Check)
+			return nullptr;
+
+		for (auto const &PreviousConstraint : _pPreviousTable->m_Constraints)
+		{
+			if (PreviousConstraint.m_Type != _Constraint.m_Type || fg_PostgresTableHasConstraint(&_Table, PreviousConstraint.f_Name()))
+				continue;
+
+			CSqlConstraintDescription NamedPreviousConstraint = PreviousConstraint;
+			NamedPreviousConstraint.m_pName = _Constraint.m_pName;
+			if (fg_PostgresConstraintDefinitionSql(NamedPreviousConstraint) == fg_PostgresConstraintDefinitionSql(_Constraint))
+				return &PreviousConstraint;
+		}
+
+		return nullptr;
 	}
 
 	NContainer::TCVector<NStr::CStr const *> fg_PostgresCommonColumns(CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable)
@@ -782,24 +874,6 @@ namespace NMib::NSQL::NPrivate
 		}
 
 		return Sql;
-	}
-
-	// Constraint names are unique per table. A declaration using the child's foreign key name replaces that key regardless of type or target.
-	bool fg_PostgresSchemaDeclaresConstraint(CSqlSchemaVersionDescription const &_Schema, NStr::CStr const &_ChildTable, NStr::CStr const &_ConstraintName)
-	{
-		for (auto const &Table : _Schema.m_Database.m_Tables)
-		{
-			if (Table.f_Name() != _ChildTable)
-				continue;
-
-			for (auto const &Constraint : Table.m_Constraints)
-			{
-				if (Constraint.f_Name() == _ConstraintName)
-					return true;
-			}
-		}
-
-		return false;
 	}
 
 	bool fg_PostgresRebuildColumnIsShared(NContainer::TCVector<NStr::CStr const *> const &_ExistingColumns, NStr::CStr const &_ColumnName)
@@ -1022,6 +1096,60 @@ namespace NMib::NSQL::NPrivate
 			}
 		}
 
+		// The server keeps enforcing a constraint that the table no longer declares.
+		// A constraint declared under another name with the same definition enforces the same rule.
+		for (auto const &PreviousConstraint : _pPreviousTable->m_Constraints)
+		{
+			bool bDeclared = false;
+			for (auto const &Constraint : _Table.m_Constraints)
+			{
+				CSqlConstraintDescription NamedPreviousConstraint = PreviousConstraint;
+				NamedPreviousConstraint.m_pName = Constraint.m_pName;
+				if (Constraint.f_Name() == PreviousConstraint.f_Name() || fg_PostgresConstraintDefinitionSql(NamedPreviousConstraint) == fg_PostgresConstraintDefinitionSql(Constraint))
+				{
+					bDeclared = true;
+					break;
+				}
+			}
+
+			if (!bDeclared)
+			{
+				return DMibErrorDatabaseInstance
+					(
+						"PostgreSQL constraint '{}' of table '{}' is no longer declared, which needs a migration that rebuilds the table"_f << PreviousConstraint.f_Name() << _Table.f_Name()
+					)
+				;
+			}
+		}
+
+		// The server keeps a column that the table no longer declares, and a required one would make every insert of the declared columns fail.
+		// Only a serial key fills itself. A unique column with a constant default takes only one row that leaves it out, so a schema that leaves out
+		// such a column drops it with a migration.
+		for (auto const &PreviousColumn : _pPreviousTable->m_Columns)
+		{
+			bool bRequired
+				= !PreviousColumn.f_IsNullable()
+				&& fg_PostgresColumnDefaultSql(PreviousColumn).f_IsEmpty()
+				&& !fg_IsSet(PreviousColumn.m_Flags, ESqlColumnFlag::mc_AutoIncrement)
+				&& !fg_PostgresColumnIsGenerated(PreviousColumn)
+			;
+			if (!bRequired)
+				continue;
+
+			bool bDeclared = false;
+			for (auto const &Column : _Table.m_Columns)
+				bDeclared = bDeclared || Column.f_Name() == PreviousColumn.f_Name();
+
+			if (!bDeclared)
+			{
+				return DMibErrorDatabaseInstance
+					(
+						"PostgreSQL column '{}.{}' requires a value and is no longer declared, which needs a migration that drops it"_f << _Table.f_Name() << PreviousColumn.f_Name()
+					)
+				;
+			}
+		}
+
 		return {};
 	}
 
@@ -1108,7 +1236,13 @@ namespace NMib::NSQL::NPrivate
 				if (Constraint.m_Type == ESqlConstraintType::mc_ForeignKey || fg_PostgresTableHasConstraint(pPreviousTable, Constraint.f_Name()))
 					continue;
 
-				// An untracked CHECK can still exist, possibly rewritten by a column rename. Replace it with the declared definition.
+				if (auto pRenamedConstraint = fg_PostgresRenamedConstraint(Table, pPreviousTable, Constraint))
+				{
+					Statements.f_InsertLast(fg_PostgresRenameConstraintSql(Table, pRenamedConstraint->f_Name(), Constraint.f_Name()));
+					continue;
+				}
+
+				// A CHECK that a column drop stopped tracking can still exist. Replace it with the declared definition.
 				if (Constraint.m_Type == ESqlConstraintType::mc_Check)
 					Statements.f_InsertLast(fg_PostgresDropConstraintIfExistsSql(Table, Constraint));
 
@@ -1125,7 +1259,12 @@ namespace NMib::NSQL::NPrivate
 				if (Constraint.m_Type != ESqlConstraintType::mc_ForeignKey)
 					continue;
 
-				if (!fg_PostgresTableHasConstraint(pPreviousTable, Constraint.f_Name()))
+				if (fg_PostgresTableHasConstraint(pPreviousTable, Constraint.f_Name()))
+					continue;
+
+				if (auto pRenamedConstraint = fg_PostgresRenamedConstraint(Table, pPreviousTable, Constraint))
+					Statements.f_InsertLast(fg_PostgresRenameConstraintSql(Table, pRenamedConstraint->f_Name(), Constraint.f_Name()));
+				else
 					Statements.f_InsertLast(fg_PostgresAlterTableAddConstraint(Table, Constraint));
 			}
 		}
@@ -1149,6 +1288,7 @@ namespace NMib::NSQL::NPrivate
 	NStr::CStr fg_PostgresResetSerialSequenceSql(NStr::CStr const &_TableName, NStr::CStr const &_ColumnName, NStr::CStr const *_pPreviousTableName)
 	{
 		// The old sequence can exceed the maximum copied ID if higher IDs were deleted.
+		// The rebuild keeps the last allocated value. A restart set by hand and not yet allocated from is not preserved.
 		// With no positive value, is_called=false makes nextval() return 1. Otherwise keep is_called true so pg_sequence_last_value can read it on the next rebuild.
 		NStr::CStr Sql;
 		{
@@ -1267,13 +1407,14 @@ namespace NMib::NSQL::NPrivate
 		// Transactional DDL restores the original table under its original name on rollback. A collision must abort the rename because the scratch name can belong to a user table.
 		NStr::CStr OldTableName = fg_PostgresRebuildScratchTableName(_Table.f_Name());
 
-		// The rebuild cannot restore row security, policies or publication membership.
+		// The rebuild cannot restore row security, policies, rewrite rules or publication membership.
 		// An ordinary replacement table would also lose its partitions or stop contributing rows to its partition or inheritance parent.
 		{
 			NStr::CStr SecuritySql;
 			{
 				NStr::CStr::CAppender Appender(SecuritySql);
 				Appender += "SELECT (Table_.relrowsecurity OR Table_.relforcerowsecurity OR EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = Table_.oid) "
+					"OR EXISTS (SELECT 1 FROM pg_rewrite WHERE ev_class = Table_.oid) "
 					"OR EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = Namespace_.nspname AND tablename = Table_.relname))::text, "
 					"(Table_.relkind = 'p' OR Table_.relispartition OR EXISTS (SELECT 1 FROM pg_inherits WHERE inhrelid = Table_.oid OR inhparent = Table_.oid))::text "
 					"FROM pg_class AS Table_ JOIN pg_namespace AS Namespace_ ON Namespace_.oid = Table_.relnamespace WHERE Table_.oid = quote_ident("
@@ -1284,7 +1425,13 @@ namespace NMib::NSQL::NPrivate
 
 			auto Result = co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(SecuritySql));
 			if (Result.m_Rows.f_GetLen() == 1 && Result.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>() == "true")
-				co_return DMibErrorDatabaseInstance(NStr::CStr::CFormat("Cannot rebuild PostgreSQL table '{}' that uses row-level security or is published") << _Table.f_Name());
+			{
+				co_return DMibErrorDatabaseInstance
+					(
+						NStr::CStr::CFormat("Cannot rebuild PostgreSQL table '{}' that uses row-level security or rewrite rules, or is published") << _Table.f_Name()
+					)
+				;
+			}
 
 			if (Result.m_Rows.f_GetLen() == 1 && Result.m_Rows[0].m_Values[1].f_GetAsType<NStr::CStr>() == "true")
 			{
@@ -1451,7 +1598,7 @@ namespace NMib::NSQL::NPrivate
 					(
 						"SELECT Grant_.privilege_type::text, format('%s%s', {}, {}) FROM pg_attribute AS Column_ "
 						"JOIN pg_class AS Sequence_ ON Sequence_.oid = pg_get_serial_sequence({}, Column_.attname)::regclass "
-						"LEFT JOIN LATERAL aclexplode(COALESCE(Sequence_.relacl, acldefault('S', Sequence_.relowner))) AS Grant_ ON true "
+						"LEFT JOIN LATERAL aclexplode(COALESCE(Sequence_.relacl, acldefault('s', Sequence_.relowner))) AS Grant_ ON true "
 						"WHERE Column_.attrelid = {}::regclass AND NOT Column_.attisdropped AND Column_.attname = "
 					)
 					<< gc_pPostgresGranteeSql
@@ -1588,7 +1735,7 @@ namespace NMib::NSQL::NPrivate
 					, NStr::CStr::CFormat
 					(
 						"SELECT DISTINCT format('REVOKE ALL ON SEQUENCE %s FROM %s', Sequence_.oid::regclass, {}) FROM pg_class AS Sequence_ "
-						"CROSS JOIN LATERAL aclexplode(COALESCE(Sequence_.relacl, acldefault('S', Sequence_.relowner))) AS Grant_ WHERE Sequence_.oid = {}::regclass"
+						"CROSS JOIN LATERAL aclexplode(COALESCE(Sequence_.relacl, acldefault('s', Sequence_.relowner))) AS Grant_ WHERE Sequence_.oid = {}::regclass"
 					)
 					<< gc_pPostgresGranteeSql
 					<< SequenceLiteral
@@ -1686,12 +1833,45 @@ namespace NMib::NSQL::NPrivate
 		co_return {};
 	}
 
+	auto fg_PostgresForgetDeferredForeignKeys
+		(
+			NConcurrency::TCActor<CPostgresClientActor> _Client
+			, NStorage::TCSharedPointer<NContainer::TCVector<CPostgresChildForeignKey>> _pChildForeignKeys
+			, NStr::CStr _ChildTable
+		)
+		-> NConcurrency::TCFuture<void>
+	{
+		if (_pChildForeignKeys->f_IsEmpty())
+			co_return {};
+
+		auto Result = co_await _Client(&CPostgresClientActor::f_Execute, NStr::CStr("SELECT current_schema()::text"));
+		NStr::CStr CurrentSchema = Result.m_Rows.f_GetLen() == 1 ? Result.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>() : NStr::CStr();
+		for (umint iForeignKey = _pChildForeignKeys->f_GetLen(); iForeignKey-- > 0;)
+		{
+			auto const &ChildForeignKey = (*_pChildForeignKeys)[iForeignKey];
+			if (ChildForeignKey.m_ChildSchema == CurrentSchema && ChildForeignKey.m_ChildTable == _ChildTable)
+				_pChildForeignKeys->f_Remove(iForeignKey);
+		}
+
+		co_return {};
+	}
+
 	// A rebuild would discard data in live columns absent from the replacement. _RemovableColumns permits dropping columns tracked just before the rebuild
 	// and columns the migration explicitly drops.
 	auto fg_PostgresCheckNoUndeclaredColumns(NConcurrency::TCActor<CPostgresClientActor> _Client, CSqlTableDescription _Table, NContainer::TCVector<NStr::CStr> _RemovableColumns)
 		-> NConcurrency::TCFuture<void>
 	{
 		using namespace NStr;
+
+		// The lock lasts until the schema transaction ends, so another session cannot add a column between this check and the rebuild that would drop it.
+		NStr::CStr LockSql;
+		{
+			NStr::CStr::CAppender Appender(LockSql);
+			Appender += "LOCK TABLE ";
+			fg_PostgresAppendQuotedIdentifier(Appender, _Table.f_Name());
+			Appender += " IN ACCESS EXCLUSIVE MODE";
+		}
+		co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(LockSql));
 
 		NContainer::TCVector<CPostgresValue> Values;
 		Values.f_InsertLast(_Table.f_Name());
@@ -1802,18 +1982,10 @@ namespace NMib::NSQL::NPrivate
 				CSqlTableDescription const *pTable = &*_RebuildTable;
 
 				// The target definition replaces this table's foreign keys. Replaying a captured key on it could restore a removed constraint.
-				if (!_pChildForeignKeys->f_IsEmpty())
-				{
-					auto Result = co_await _Client(&CPostgresClientActor::f_Execute, NStr::CStr("SELECT current_schema()::text"));
-					NStr::CStr CurrentSchema = Result.m_Rows.f_GetLen() == 1 ? Result.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>() : NStr::CStr();
-					for (umint iForeignKey = _pChildForeignKeys->f_GetLen(); iForeignKey-- > 0;)
-					{
-						auto const &ChildForeignKey = (*_pChildForeignKeys)[iForeignKey];
-						if (ChildForeignKey.m_ChildSchema == CurrentSchema && ChildForeignKey.m_ChildTable == pTable->f_Name())
-							_pChildForeignKeys->f_Remove(iForeignKey);
-					}
-				}
+				co_await fg_PostgresForgetDeferredForeignKeys(_Client, _pChildForeignKeys, pTable->f_Name());
 
+				// The rebuild keeps the data of undeclared columns, but a managed table's constraints come from the target model, so constraints that
+				// raw SQL added to the table are not kept.
 				if (co_await fg_PostgresHasTable(_Client, pTable->f_Name()))
 					co_await fg_PostgresCheckNoUndeclaredColumns(_Client, *pTable, fg_Move(_RemovableColumns));
 
@@ -1824,7 +1996,12 @@ namespace NMib::NSQL::NPrivate
 			}
 		case ESqlSchemaMigrationOperationType::mc_DropTable:
 			if (co_await fg_PostgresHasTable(_Client, *_Operation.m_pTableName))
+			{
 				co_await _Client(&CPostgresClientActor::f_Execute, fg_PostgresDropTable(*_Operation.m_pTableName));
+
+				// A captured key of the dropped child would otherwise be replayed on a table that later takes its name.
+				co_await fg_PostgresForgetDeferredForeignKeys(_Client, _pChildForeignKeys, *_Operation.m_pTableName);
+			}
 
 			break;
 		case ESqlSchemaMigrationOperationType::mc_DropColumn:
@@ -1881,6 +2058,70 @@ namespace NMib::NSQL::NPrivate
 		return {};
 	}
 
+	// The prior schema owns standalone indexes by name on the declared table in the current schema, even when live definitions differ.
+	// A constraint owns its backing index.
+	auto fg_PostgresDropRemovedIndexes(NConcurrency::TCActor<CPostgresClientActor> _Client, CSqlTableDescription _Table, NContainer::TCVector<NStr::CStr> _IndexNames)
+		-> NConcurrency::TCFuture<void>
+	{
+		for (auto const &IndexName : _IndexNames)
+		{
+			NContainer::TCVector<CPostgresValue> Values;
+			Values.f_InsertLast(IndexName);
+			Values.f_InsertLast(_Table.f_Name());
+			auto Result = co_await _Client
+				(
+					&CPostgresClientActor::f_ExecuteWithParameters
+					, NStr::CStr
+					(
+						"SELECT 1 FROM pg_index idx JOIN pg_class ic ON ic.oid = idx.indexrelid JOIN pg_namespace ns ON ns.oid = ic.relnamespace "
+						"JOIN pg_class tbl ON tbl.oid = idx.indrelid WHERE ic.relname = $1 AND ns.nspname = current_schema() AND tbl.relname = $2 "
+						"AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.contype IN ('p', 'u', 'x') AND con.conindid = idx.indexrelid)"
+					)
+					, fg_Move(Values)
+				)
+			;
+			if (Result.m_Rows.f_IsEmpty())
+				continue;
+
+			NStr::CStr DropSql;
+			{
+				NStr::CStr::CAppender Appender(DropSql);
+				Appender += "DROP INDEX ";
+				fg_PostgresAppendQuotedIdentifier(Appender, IndexName);
+			}
+			co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(DropSql));
+		}
+
+		co_return {};
+	}
+
+	// The previous table that the migration's renames turn into the target table. Its name is the live table's name before the migration's operations run.
+	// A table that the migration drops turns into no target table, also when a later rename reuses its name.
+	auto fg_PostgresFindPreviousTableOfTarget(CSqlSchemaVersionDescription const &_PreviousSchema, CSqlSchemaMigrationDescription const &_Migration, NStr::CStr const &_TargetTableName)
+		-> CSqlTableDescription const *
+	{
+		for (auto const &PreviousTable : _PreviousSchema.m_Database.m_Tables)
+		{
+			NStr::CStr TableName = PreviousTable.f_Name();
+			bool bDropped = false;
+			for (auto const &Operation : _Migration.m_Operations)
+			{
+				if (Operation.m_Type == ESqlSchemaMigrationOperationType::mc_RenameTable && *Operation.m_pOldName == TableName)
+					TableName = *Operation.m_pNewName;
+				else if (Operation.m_Type == ESqlSchemaMigrationOperationType::mc_DropTable && *Operation.m_pTableName == TableName)
+				{
+					bDropped = true;
+					break;
+				}
+			}
+
+			if (!bDropped && TableName == _TargetTableName)
+				return &PreviousTable;
+		}
+
+		return nullptr;
+	}
+
 	auto fg_PostgresApplyMigrationOperations
 		(
 			NConcurrency::TCActor<CPostgresClientActor> _Client
@@ -1892,6 +2133,33 @@ namespace NMib::NSQL::NPrivate
 	{
 		if (auto pException = fg_PostgresValidateRenameAfterRebuild(_Migration))
 			co_return fg_Move(pException);
+
+		// A rebuild creates its indexes before the additive pass, so an index name that moves to a rebuilt table must be free first. Other removed
+		// indexes stay until the additive pass, since a child foreign key can depend on one until the rebuild of its parent detaches the key.
+		// Only tables that persist are covered: a migration that moves an index name off a table it drops must drop that table before rebuilding.
+		// A moved index must not back a child foreign key, since the drop fails while the key depends on it.
+		for (auto const &Table : _TargetSchema.m_Database.m_Tables)
+		{
+			CSqlTableDescription const *pPreviousTable = fg_PostgresFindPreviousTableOfTarget(_PreviousSchema, _Migration, Table.f_Name());
+			if (!pPreviousTable)
+				continue;
+
+			NContainer::TCVector<NStr::CStr> MovedIndexes;
+			for (auto const &IndexName : fg_PostgresRemovedIndexes(Table, pPreviousTable))
+			{
+				bool bDeclared = false;
+				for (auto const &TargetTable : _TargetSchema.m_Database.m_Tables)
+				{
+					for (auto const &Index : TargetTable.m_Indexes)
+						bDeclared = bDeclared || Index.f_Name() == IndexName;
+				}
+
+				if (bDeclared)
+					MovedIndexes.f_InsertLast(IndexName);
+			}
+
+			co_await fg_PostgresDropRemovedIndexes(_Client, *pPreviousTable, fg_Move(MovedIndexes));
+		}
 
 		// Each rebuild needs the planned table as it stands at that operation, including earlier changes.
 		CSqlSchemaVersionDescription PlannedSchema = _PreviousSchema;
@@ -2017,6 +2285,34 @@ namespace NMib::NSQL::NPrivate
 		return Sql;
 	}
 
+	// Takes types as format_type reports them with their modifiers. The rebuild copies values with assignment casts, which can round or truncate them.
+	// Only a wider integer and text for a character varying keep every value.
+	bool fg_PostgresTypeChangeKeepsValues(NStr::CStr const &_Live, NStr::CStr const &_Declared)
+	{
+		if (_Live == _Declared)
+			return true;
+
+		auto fIntegerWidth = [](NStr::CStr const &_Type) -> umint
+			{
+				if (_Type == "smallint")
+					return 2;
+				if (_Type == "integer")
+					return 4;
+				if (_Type == "bigint")
+					return 8;
+
+				return 0;
+			}
+		;
+
+		umint LiveWidth = fIntegerWidth(_Live);
+		umint DeclaredWidth = fIntegerWidth(_Declared);
+		if (LiveWidth && DeclaredWidth && LiveWidth <= DeclaredWidth)
+			return true;
+
+		return _Declared == "text" && (_Live == "character varying" || _Live.f_StartsWith("character varying("));
+	}
+
 	// Adopting a live table would drop constraints absent from the declaration. Compare against PostgreSQL's deparsed definitions from a temporary table.
 	// Compare foreign keys against the declaration directly because a temporary table cannot reference a permanent one.
 	// Standalone indexes survive unless a declaration replaces them by name.
@@ -2030,6 +2326,36 @@ namespace NMib::NSQL::NPrivate
 			Appender += "quote_ident(";
 			fg_PostgresAppendStringLiteral(Appender, _Table.f_Name());
 			Appender += ")";
+		}
+
+		// The rebuild computes a generated column instead of copying it, so it would replace the values of a column the live table stores.
+		{
+			NStr::CStr StoredColumnsSql;
+			{
+				NStr::CStr::CAppender Appender(StoredColumnsSql);
+				Appender += "SELECT attname::text FROM pg_attribute WHERE attnum > 0 AND NOT attisdropped AND attgenerated = '' AND attrelid = ";
+				Appender += TableReference;
+				Appender += "::regclass";
+			}
+
+			auto StoredColumns = co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(StoredColumnsSql));
+			for (auto const &Row : StoredColumns.m_Rows)
+			{
+				NStr::CStr const &ColumnName = Row.m_Values[0].f_GetAsType<NStr::CStr>();
+				for (auto const &Column : _Table.m_Columns)
+				{
+					if (fg_PostgresColumnIsGenerated(Column) && Column.f_Name() == ColumnName)
+					{
+						co_return DMibErrorDatabaseInstance
+							(
+								"PostgreSQL table '{}' stores column '{}' that the schema declares as generated; adopting the table would replace its values"_f
+								<< _Table.f_Name()
+								<< ColumnName
+							)
+						;
+					}
+				}
+			}
 		}
 
 		auto LiveConstraints = co_await _Client(&CPostgresClientActor::f_Execute, fg_PostgresConstraintsOfTableSql(TableReference));
@@ -2058,11 +2384,29 @@ namespace NMib::NSQL::NPrivate
 			NStr::CStr::CAppender Appender(ScratchColumnsSql);
 			Appender += "SELECT attname::text, attnotnull, ";
 			Appender += fg_PostgresNondeterministicCollationSql("attcollation");
-			Appender += " FROM pg_attribute WHERE attnum > 0 AND NOT attisdropped AND attrelid = ";
+			Appender += ", format_type(atttypid, atttypmod)::text, attgenerated <> '' FROM pg_attribute WHERE attnum > 0 AND NOT attisdropped AND attrelid = ";
 			Appender += ScratchReference;
 			Appender += "::regclass";
 		}
 		auto ScratchColumns = co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(ScratchColumnsSql));
+
+		auto fGeneratedExpressionsSql = [](NStr::CStr const &_Reference)
+			{
+				NStr::CStr Sql;
+				{
+					NStr::CStr::CAppender Appender(Sql);
+					Appender += "SELECT Attribute_.attname::text, pg_get_expr(Default_.adbin, Default_.adrelid)::text FROM pg_attribute AS Attribute_ "
+						"JOIN pg_attrdef AS Default_ ON Default_.adrelid = Attribute_.attrelid AND Default_.adnum = Attribute_.attnum "
+						"WHERE Attribute_.attnum > 0 AND NOT Attribute_.attisdropped AND Attribute_.attgenerated <> '' AND Attribute_.attrelid = "
+					;
+					Appender += _Reference;
+					Appender += "::regclass";
+				}
+
+				return Sql;
+			}
+		;
+		auto ScratchGenerated = co_await _Client(&CPostgresClientActor::f_Execute, fGeneratedExpressionsSql(ScratchReference));
 
 		{
 			NStr::CStr DropScratchSql;
@@ -2072,6 +2416,70 @@ namespace NMib::NSQL::NPrivate
 				fg_PostgresAppendQuotedIdentifier(Appender, ScratchName);
 			}
 			co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(DropScratchSql));
+		}
+
+		// The rebuild computes generated columns with the declared expressions, so a different expression would replace every value of the column.
+		// PostgreSQL deparses both expressions, so equal expressions compare equal whatever their spelling.
+		{
+			auto LiveGenerated = co_await _Client(&CPostgresClientActor::f_Execute, fGeneratedExpressionsSql(TableReference));
+			for (auto const &Live : LiveGenerated.m_Rows)
+			{
+				for (auto const &Scratch : ScratchGenerated.m_Rows)
+				{
+					NStr::CStr const &ColumnName = Live.m_Values[0].f_GetAsType<NStr::CStr>();
+					NStr::CStr const &LiveExpression = Live.m_Values[1].f_GetAsType<NStr::CStr>();
+					NStr::CStr const &DeclaredExpression = Scratch.m_Values[1].f_GetAsType<NStr::CStr>();
+					if (Scratch.m_Values[0].f_GetAsType<NStr::CStr>() != ColumnName || DeclaredExpression == LiveExpression)
+						continue;
+
+					co_return DMibErrorDatabaseInstance
+						(
+							"PostgreSQL table '{}' generates column '{}' as ({}) but the schema declares ({}); adopting the table would replace its values"_f
+							<< _Table.f_Name()
+							<< ColumnName
+							<< LiveExpression
+							<< DeclaredExpression
+						)
+					;
+				}
+			}
+		}
+
+		// The rebuild computes declared generated columns, and the check above compares their expressions.
+		{
+			NStr::CStr LiveTypesSql;
+			{
+				NStr::CStr::CAppender Appender(LiveTypesSql);
+				Appender += "SELECT attname::text, format_type(atttypid, atttypmod)::text FROM pg_attribute WHERE attnum > 0 AND NOT attisdropped AND attrelid = ";
+				Appender += TableReference;
+				Appender += "::regclass";
+			}
+
+			auto LiveTypes = co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(LiveTypesSql));
+			for (auto const &Live : LiveTypes.m_Rows)
+			{
+				NStr::CStr const &ColumnName = Live.m_Values[0].f_GetAsType<NStr::CStr>();
+				NStr::CStr const &LiveType = Live.m_Values[1].f_GetAsType<NStr::CStr>();
+				for (auto const &Scratch : ScratchColumns.m_Rows)
+				{
+					if (Scratch.m_Values[0].f_GetAsType<NStr::CStr>() != ColumnName || Scratch.m_Values[4].f_GetAsType<bool>())
+						continue;
+
+					NStr::CStr const &DeclaredType = Scratch.m_Values[3].f_GetAsType<NStr::CStr>();
+					if (fg_PostgresTypeChangeKeepsValues(LiveType, DeclaredType))
+						continue;
+
+					co_return DMibErrorDatabaseInstance
+						(
+							"PostgreSQL table '{}' has column '{}' of type '{}' that the schema declares as {}; adopting the table would convert its values"_f
+							<< _Table.f_Name()
+							<< ColumnName
+							<< LiveType
+							<< DeclaredType
+						)
+					;
+				}
+			}
 		}
 
 		auto fUndeclared = [&](NStr::CStr const &_Name, NStr::CStr const &_Definition) -> NException::CExceptionPointer
@@ -2328,43 +2736,6 @@ namespace NMib::NSQL::NPrivate
 		co_return {};
 	}
 
-	// The prior schema owns standalone indexes by name on the declared table in the current schema, even when live definitions differ.
-	// A constraint owns its backing index.
-	auto fg_PostgresDropRemovedIndexes(NConcurrency::TCActor<CPostgresClientActor> _Client, CSqlTableDescription _Table, NContainer::TCVector<NStr::CStr> _IndexNames)
-		-> NConcurrency::TCFuture<void>
-	{
-		for (auto const &IndexName : _IndexNames)
-		{
-			NContainer::TCVector<CPostgresValue> Values;
-			Values.f_InsertLast(IndexName);
-			Values.f_InsertLast(_Table.f_Name());
-			auto Result = co_await _Client
-				(
-					&CPostgresClientActor::f_ExecuteWithParameters
-					, NStr::CStr
-					(
-						"SELECT 1 FROM pg_index idx JOIN pg_class ic ON ic.oid = idx.indexrelid JOIN pg_namespace ns ON ns.oid = ic.relnamespace "
-						"JOIN pg_class tbl ON tbl.oid = idx.indrelid WHERE ic.relname = $1 AND ns.nspname = current_schema() AND tbl.relname = $2 "
-						"AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.contype IN ('p', 'u', 'x') AND con.conindid = idx.indexrelid)"
-					)
-					, fg_Move(Values)
-				)
-			;
-			if (Result.m_Rows.f_IsEmpty())
-				continue;
-
-			NStr::CStr DropSql;
-			{
-				NStr::CStr::CAppender Appender(DropSql);
-				Appender += "DROP INDEX ";
-				fg_PostgresAppendQuotedIdentifier(Appender, IndexName);
-			}
-			co_await _Client(&CPostgresClientActor::f_Execute, fg_Move(DropSql));
-		}
-
-		co_return {};
-	}
-
 	auto fg_PostgresSyncAdditiveSchema
 		(
 			NConcurrency::TCActor<CPostgresClientActor> _Client
@@ -2373,7 +2744,8 @@ namespace NMib::NSQL::NPrivate
 		)
 		-> NConcurrency::TCFuture<void>
 	{
-		// Drop removed indexes first so another table can reuse their names.
+		// Drop removed indexes first so another table can reuse their names. A child foreign key that depends on a removed standalone unique index
+		// makes its drop fail the upgrade, so a version that renames such an index must rebuild its table in a migration, which detaches the key.
 		if (_pPreviousSchema)
 		{
 			for (auto const &Table : _Schema.m_Database.m_Tables)
@@ -2381,6 +2753,8 @@ namespace NMib::NSQL::NPrivate
 		}
 
 		// Adopting a parent can drop declared child keys for later recreation, so check every adopted table before the first rebuild.
+		// Schema applications hold the migration lock, so only a writer outside them could create a declared table between this check and its rebuild,
+		// and such writers must not create the tables a schema declares.
 		for (auto const &Table : _Schema.m_Database.m_Tables)
 		{
 			if (_pPreviousSchema && fg_PostgresFindTable(*_pPreviousSchema, Table.f_Name()))
@@ -2393,7 +2767,8 @@ namespace NMib::NSQL::NPrivate
 			co_await fg_PostgresCheckNoUndeclaredConstraints(_Client, Table);
 		}
 
-		// A table dropped outside migrations can still be recorded, although the drop took its referencing keys with it.
+		// A table dropped outside migrations can still be recorded, although the drop took its referencing keys with it. Adopting a table rebuilds it,
+		// which drops its referencing keys as well.
 		NContainer::TCSet<NStr::CStr> CreatedTables;
 
 		for (auto const &Table : _Schema.m_Database.m_Tables)
@@ -2416,12 +2791,15 @@ namespace NMib::NSQL::NPrivate
 			{
 				auto ChildForeignKeys = co_await fg_PostgresRebuildTable(_Client, Table, {});
 				co_await fg_PostgresRestoreChildForeignKeys(_Client, fg_Move(ChildForeignKeys), _Schema);
+				CreatedTables[Table.f_Name()];
 				continue;
 			}
 
 			if (auto pException = fg_PostgresCheckExistingDefinitionsUnchanged(Table, pPreviousTable))
 				co_return fg_Move(pException);
 
+			// A column that an earlier version left out keeps its definition and values, so a version that declares it again with another definition
+			// needs a migration that drops or rebuilds it.
 			for (auto const &Column : Table.m_Columns)
 			{
 				if (!co_await fg_PostgresHasColumn(_Client, Table.f_Name(), Column.f_Name()))
@@ -2450,7 +2828,13 @@ namespace NMib::NSQL::NPrivate
 				if (fg_PostgresTableHasConstraint(pPreviousTable, Constraint.f_Name()))
 					continue;
 
-				// An untracked CHECK can still exist, possibly rewritten by a column rename. Replace it with the declared definition.
+				if (auto pRenamedConstraint = fg_PostgresRenamedConstraint(Table, pPreviousTable, Constraint))
+				{
+					co_await _Client(&CPostgresClientActor::f_Execute, fg_PostgresRenameConstraintSql(Table, pRenamedConstraint->f_Name(), Constraint.f_Name()));
+					continue;
+				}
+
+				// A CHECK that a column drop stopped tracking can still exist. Replace it with the declared definition.
 				if (Constraint.m_Type == ESqlConstraintType::mc_Check)
 					co_await _Client(&CPostgresClientActor::f_Execute, fg_PostgresDropConstraintIfExistsSql(Table, Constraint));
 
@@ -2473,7 +2857,14 @@ namespace NMib::NSQL::NPrivate
 					= bCheckLive ? co_await fg_PostgresHasConstraint(_Client, Table.f_Name(), Constraint.f_Name()) : fg_PostgresTableHasConstraint(pPreviousTable, Constraint.f_Name())
 				;
 
-				if (!bAlreadyPresent)
+				if (bAlreadyPresent)
+					continue;
+
+				// Recreating either table drops the key under its previous name, so the key is added instead.
+				auto pRenamedConstraint = bCheckLive ? nullptr : fg_PostgresRenamedConstraint(Table, pPreviousTable, Constraint);
+				if (pRenamedConstraint)
+					co_await _Client(&CPostgresClientActor::f_Execute, fg_PostgresRenameConstraintSql(Table, pRenamedConstraint->f_Name(), Constraint.f_Name()));
+				else
 					co_await _Client(&CPostgresClientActor::f_Execute, fg_PostgresAlterTableAddConstraint(Table, Constraint));
 			}
 		}
@@ -3643,6 +4034,8 @@ namespace NMib::NSQL::NPrivate
 
 namespace NMib::NSQL
 {
+	// The plan lists the statements of a migration for review and is not runnable as it is: the statements that record versions have unbound
+	// parameters, and the plan has no transaction. f_ApplySchema applies migrations.
 	NConcurrency::TCWrapped<CSqlSchemaMigrationPlan> fg_PostgresPlanSchemaMigration(ICSqlSchemaVersions const &_SchemaVersions, NStr::CStr const *_pCurrentVersionID)
 	{
 		using namespace NStr;

@@ -1834,6 +1834,45 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		)
 	;
 
+	// The replacement index under a new name keeps the child key valid, but the key depends on the old index until the rebuild detaches it.
+	constexpr auto gc_RebuildKeepParentV4Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"rebuild_keep_parent">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_rebuild_keep_parent_unique_code">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code">))
+		)
+	;
+	constexpr auto gc_RebuildKeepV4Database = fg_SqlDatabase
+		(
+			NStr::gc_Str<"rebuild_keep_database">
+			, gc_RebuildKeepV2Table
+			, gc_RebuildRenameAllV2Table
+			, gc_RebuildKeepParentV4Table
+			, gc_RebuildKeepChildTable
+			, gc_RebuildKeepLongNameTable
+		)
+	;
+	constexpr auto gc_RebuildKeepV4SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"rebuild_keep_0004">, gc_RebuildKeepV4Database);
+	constexpr auto gc_RebuildKeepV4SchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RebuildKeepV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RebuildKeepV2SchemaVersion)
+			, fg_SqlSchemaMigration
+			(
+				gc_RebuildKeepV3SchemaVersion
+				, fg_SqlRebuildTable(NStr::gc_Str<"rebuild_keep">)
+				, fg_SqlRebuildTable(NStr::gc_Str<"rebuild_rename_all">)
+				, fg_SqlRebuildTable(NStr::gc_Str<"rebuild_keep_parent">)
+				, fg_SqlRebuildTable(NStr::gc_Str<"rebuild_keep_table_with_a_long_name_near_the_identifier_limit">)
+			)
+			, fg_SqlSchemaMigration(gc_RebuildKeepV4SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"rebuild_keep_parent">))
+		)
+	;
+
 	struct CAdoptConstraintRow
 	{
 		int64 m_ID = 0;
@@ -1914,6 +1953,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	constexpr auto gc_IndexChangeV2SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_IndexChangeV1SchemaVersion), fg_SqlSchemaMigration(gc_IndexChangeV2SchemaVersion));
 
 	// One removed code index goes through additive sync and the other through a rebuild. The retained label index belongs to a constraint.
+	// The moved note index leaves the synced table for the rebuilt table under the same name.
 	struct CRemovedIndexRow
 	{
 		int64 m_ID = 0;
@@ -1938,6 +1978,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			(
 				fg_SqlIndex(NStr::gc_Str<"idx_removed_index_sync_code">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code">)
 				, fg_SqlIndex(NStr::gc_Str<"idx_removed_index_sync_name">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"name">)
+				, fg_SqlIndex(NStr::gc_Str<"idx_removed_index_moved">, NStr::gc_Str<"note">)
 			)
 			, fg_SqlConstraints(fg_SqlUnique(NStr::gc_Str<"removed_index_sync_label_key">, NStr::gc_Str<"label">))
 		)
@@ -1990,7 +2031,11 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 				, fg_SqlColumn(NStr::gc_Str<"label">, &CRemovedIndexRow::m_Label)
 				, fg_SqlColumn(NStr::gc_Str<"note">, &CRemovedIndexRow::m_Note)
 			)
-			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_removed_index_rebuild_name">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"name">))
+			, fg_SqlIndexes
+			(
+				fg_SqlIndex(NStr::gc_Str<"idx_removed_index_rebuild_name">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"name">)
+				, fg_SqlIndex(NStr::gc_Str<"idx_removed_index_moved">, NStr::gc_Str<"note">)
+			)
 			, fg_SqlConstraints(fg_SqlUnique(NStr::gc_Str<"removed_index_rebuild_label_key">, NStr::gc_Str<"label">))
 		)
 	;
@@ -2254,6 +2299,83 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	constexpr auto gc_ImplicitDropV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ImplicitDropV1SchemaVersion));
 	constexpr auto gc_ImplicitDropSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ImplicitDropV1SchemaVersion), fg_SqlSchemaMigration(gc_ImplicitDropV2SchemaVersion));
 
+	constexpr auto gc_OmittedRequiredColumnV1Table = fg_SqlTable<CDropConstraintV1Row>
+		(
+			NStr::gc_Str<"omitted_required_column_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV1Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CDropConstraintV1Row::m_Code)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV1Row::m_Name)
+			)
+		)
+	;
+	constexpr auto gc_OmittedRequiredColumnV2Table = fg_SqlTable<CDropConstraintV2Row>
+		(
+			NStr::gc_Str<"omitted_required_column_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV2Row::m_Name)
+			)
+		)
+	;
+	constexpr auto gc_OmittedRequiredColumnV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"omitted_required_column_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"omitted_required_column_database">, gc_OmittedRequiredColumnV1Table)
+		)
+	;
+	constexpr auto gc_OmittedRequiredColumnV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"omitted_required_column_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"omitted_required_column_database">, gc_OmittedRequiredColumnV2Table)
+		)
+	;
+	constexpr auto gc_OmittedRequiredColumnV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_OmittedRequiredColumnV1SchemaVersion));
+	constexpr auto gc_OmittedRequiredColumnSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_OmittedRequiredColumnV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_OmittedRequiredColumnV2SchemaVersion)
+		)
+	;
+
+	constexpr auto gc_OmittedPrimaryKeyV1Table = fg_SqlTable<CDropConstraintV1Row>
+		(
+			NStr::gc_Str<"omitted_primary_key_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"code">, &CDropConstraintV1Row::m_Code, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV1Row::m_Name)
+			)
+		)
+	;
+	constexpr auto gc_OmittedPrimaryKeyV2Table = fg_SqlTable<CDropConstraintV2Row>
+		(
+			NStr::gc_Str<"omitted_primary_key_test">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV2Row::m_Name))
+		)
+	;
+	constexpr auto gc_OmittedPrimaryKeyV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"omitted_primary_key_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"omitted_primary_key_database">, gc_OmittedPrimaryKeyV1Table)
+		)
+	;
+	constexpr auto gc_OmittedPrimaryKeyV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"omitted_primary_key_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"omitted_primary_key_database">, gc_OmittedPrimaryKeyV2Table)
+		)
+	;
+	constexpr auto gc_OmittedPrimaryKeyV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_OmittedPrimaryKeyV1SchemaVersion));
+	constexpr auto gc_OmittedPrimaryKeySchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_OmittedPrimaryKeyV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_OmittedPrimaryKeyV2SchemaVersion)
+		)
+	;
+
 	constexpr auto gc_RenamedCheckV1Table = fg_SqlTable<CDropConstraintV2Row>
 		(
 			NStr::gc_Str<"renamed_check_test">
@@ -2323,6 +2445,219 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	constexpr auto gc_ChangedCheckV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ChangedCheckV1SchemaVersion));
 	constexpr auto gc_ChangedCheckSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ChangedCheckV1SchemaVersion), fg_SqlSchemaMigration(gc_ChangedCheckV2SchemaVersion));
 
+	constexpr auto gc_RemovedCheckV1Table = fg_SqlTable<CDropConstraintV2Row>
+		(
+			NStr::gc_Str<"removed_check_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV2Row::m_Name)
+			)
+			, fg_SqlIndexes()
+			, fg_SqlConstraints(fg_SqlCheck(NStr::gc_Str<"removed_check">, NStr::gc_Str<"length(name) > 3">))
+		)
+	;
+
+	constexpr auto gc_RemovedCheckV2Table = fg_SqlTable<CDropConstraintV2Row>
+		(
+			NStr::gc_Str<"removed_check_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV2Row::m_Name)
+			)
+		)
+	;
+
+	constexpr auto gc_RemovedCheckV1SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"removed_check_0001">, fg_SqlDatabase(NStr::gc_Str<"removed_check_database">, gc_RemovedCheckV1Table));
+	constexpr auto gc_RemovedCheckV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"removed_check_0002">, fg_SqlDatabase(NStr::gc_Str<"removed_check_database">, gc_RemovedCheckV2Table));
+	constexpr auto gc_RemovedCheckV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RemovedCheckV1SchemaVersion));
+	constexpr auto gc_RemovedCheckSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RemovedCheckV1SchemaVersion), fg_SqlSchemaMigration(gc_RemovedCheckV2SchemaVersion));
+
+	// A renamed table keeps a standalone unique index that a child foreign key uses, and a new table takes the renamed table's old name.
+	constexpr auto gc_RenamedIndexParentV1Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"renamed_index_parent">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_renamed_index_parent_code">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code">))
+		)
+	;
+
+	constexpr auto gc_RenamedIndexParentV2Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"renamed_index_parent_renamed">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_renamed_index_parent_code">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code">))
+		)
+	;
+
+	constexpr auto gc_RenamedIndexReplacementV2Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"renamed_index_parent">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+		)
+	;
+
+	constexpr auto gc_RenamedIndexChildV1Table = fg_SqlTable<CRebuildKeepChildRow>
+		(
+			NStr::gc_Str<"renamed_index_child">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepChildRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"parent_code">, &CRebuildKeepChildRow::m_ParentCode)
+			)
+			, fg_SqlIndexes()
+			, fg_SqlConstraints
+			(
+				fg_SqlForeignKey<&CRebuildKeepChildRow::m_ParentCode>
+				(
+					NStr::gc_Str<"renamed_index_child_parent_fk">
+					, fg_SqlReferences<&CRebuildKeepParentRow::m_Code>(gc_RenamedIndexParentV1Table)
+				)
+			)
+		)
+	;
+
+	constexpr auto gc_RenamedIndexChildV2Table = fg_SqlTable<CRebuildKeepChildRow>
+		(
+			NStr::gc_Str<"renamed_index_child">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepChildRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"parent_code">, &CRebuildKeepChildRow::m_ParentCode)
+			)
+			, fg_SqlIndexes()
+			, fg_SqlConstraints
+			(
+				fg_SqlForeignKey<&CRebuildKeepChildRow::m_ParentCode>
+				(
+					NStr::gc_Str<"renamed_index_child_parent_fk">
+					, fg_SqlReferences<&CRebuildKeepParentRow::m_Code>(gc_RenamedIndexParentV2Table)
+				)
+			)
+		)
+	;
+
+	constexpr auto gc_InsertRenamedIndexParentV1 = fg_SqlPreparedInsert(gc_RenamedIndexParentV1Table);
+	constexpr auto gc_InsertRenamedIndexChildV2 = fg_SqlPreparedInsert(gc_RenamedIndexChildV2Table);
+	constexpr auto gc_RenamedIndexV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"renamed_index_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"renamed_index_database">, gc_RenamedIndexParentV1Table, gc_RenamedIndexChildV1Table)
+		)
+	;
+	constexpr auto gc_RenamedIndexV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"renamed_index_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"renamed_index_database">, gc_RenamedIndexParentV2Table, gc_RenamedIndexReplacementV2Table, gc_RenamedIndexChildV2Table)
+		)
+	;
+	constexpr auto gc_RenamedIndexV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RenamedIndexV1SchemaVersion));
+	constexpr auto gc_RenamedIndexSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RenamedIndexV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RenamedIndexV2SchemaVersion, fg_SqlRenameTable(NStr::gc_Str<"renamed_index_parent">, NStr::gc_Str<"renamed_index_parent_renamed">))
+		)
+	;
+
+	// A new table replaces a dropped table under its name, and an index of the new table moves to a rebuilt table under the same name.
+	constexpr auto gc_ReplacedTableOldV1Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"replaced_table">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_replaced_table_code">, NStr::gc_Str<"code">))
+		)
+	;
+
+	constexpr auto gc_ReplacedTableNewV1Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"replaced_table_new">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_replaced_table_moved">, NStr::gc_Str<"code">))
+		)
+	;
+
+	constexpr auto gc_ReplacedTableRebuiltV1Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"replaced_table_rebuilt">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+		)
+	;
+
+	constexpr auto gc_ReplacedTableV2Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"replaced_table">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+		)
+	;
+
+	constexpr auto gc_ReplacedTableRebuiltV2Table = fg_SqlTable<CRebuildKeepParentRow>
+		(
+			NStr::gc_Str<"replaced_table_rebuilt">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRebuildKeepParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CRebuildKeepParentRow::m_Code)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_replaced_table_moved">, NStr::gc_Str<"code">))
+		)
+	;
+
+	constexpr auto gc_InsertReplacedTableNewV1 = fg_SqlPreparedInsert(gc_ReplacedTableNewV1Table);
+	constexpr auto gc_ReplacedTableV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"replaced_table_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"replaced_table_database">, gc_ReplacedTableOldV1Table, gc_ReplacedTableNewV1Table, gc_ReplacedTableRebuiltV1Table)
+		)
+	;
+	constexpr auto gc_ReplacedTableV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"replaced_table_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"replaced_table_database">, gc_ReplacedTableV2Table, gc_ReplacedTableRebuiltV2Table)
+		)
+	;
+	constexpr auto gc_ReplacedTableV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ReplacedTableV1SchemaVersion));
+	constexpr auto gc_ReplacedTableSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_ReplacedTableV1SchemaVersion)
+			, fg_SqlSchemaMigration
+			(
+				gc_ReplacedTableV2SchemaVersion
+				, fg_SqlDropTable(NStr::gc_Str<"replaced_table">)
+				, fg_SqlRenameTable(NStr::gc_Str<"replaced_table_new">, NStr::gc_Str<"replaced_table">)
+				, fg_SqlRebuildTable(NStr::gc_Str<"replaced_table_rebuilt">)
+			)
+		)
+	;
+
 	constexpr auto gc_DropCheckV1Table = fg_SqlTable<CDropConstraintV1Row>
 		(
 			NStr::gc_Str<"drop_check_test">
@@ -2358,6 +2693,67 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		(
 			fg_SqlSchemaMigration(gc_DropCheckV1SchemaVersion)
 			, fg_SqlSchemaMigration(gc_DropCheckV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"drop_check_test">, NStr::gc_Str<"code">))
+		)
+	;
+
+	constexpr auto gc_DropColumnRemovedCheckV1Table = fg_SqlTable<CDropConstraintV1Row>
+		(
+			NStr::gc_Str<"drop_column_removed_check_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV1Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CDropConstraintV1Row::m_Code)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV1Row::m_Name)
+			)
+			, fg_SqlIndexes()
+			, fg_SqlConstraints(fg_SqlCheck(NStr::gc_Str<"drop_column_removed_check">, NStr::gc_Str<"length(name) > 0">))
+		)
+	;
+
+	constexpr auto gc_DropColumnRemovedCheckV2Table = fg_SqlTable<CDropConstraintV2Row>
+		(
+			NStr::gc_Str<"drop_column_removed_check_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropConstraintV2Row::m_Name)
+			)
+		)
+	;
+
+	constexpr auto gc_DropColumnRemovedCheckSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration
+			(
+				fg_SqlSchemaVersion(NStr::gc_Str<"drop_column_removed_check_0001">, fg_SqlDatabase(NStr::gc_Str<"drop_column_removed_check_database">, gc_DropColumnRemovedCheckV1Table))
+			)
+			, fg_SqlSchemaMigration
+			(
+				fg_SqlSchemaVersion(NStr::gc_Str<"drop_column_removed_check_0002">, fg_SqlDatabase(NStr::gc_Str<"drop_column_removed_check_database">, gc_DropColumnRemovedCheckV2Table))
+				, fg_SqlDropColumn(NStr::gc_Str<"drop_column_removed_check_test">, NStr::gc_Str<"code">)
+			)
+		)
+	;
+
+	constexpr auto gc_RenameColumnRemovedCheckV2Table = fg_SqlTable<CDropConstraintV2Row>
+		(
+			NStr::gc_Str<"renamed_check_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropConstraintV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"new_name">, &CDropConstraintV2Row::m_Name)
+			)
+		)
+	;
+
+	constexpr auto gc_RenameColumnRemovedCheckSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RenamedCheckV1SchemaVersion)
+			, fg_SqlSchemaMigration
+			(
+				fg_SqlSchemaVersion(NStr::gc_Str<"renamed_removed_check_0002">, fg_SqlDatabase(NStr::gc_Str<"renamed_check_database">, gc_RenameColumnRemovedCheckV2Table))
+				, fg_SqlRenameColumn(NStr::gc_Str<"renamed_check_test">, NStr::gc_Str<"old_name">, NStr::gc_Str<"new_name">)
+			)
 		)
 	;
 
@@ -2413,6 +2809,60 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		(
 			fg_SqlSchemaMigration(gc_DropAddV1SchemaVersion)
 			, fg_SqlSchemaMigration(gc_DropAddV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"drop_add_test">, NStr::gc_Str<"code">))
+		)
+	;
+
+	// The migration drops priority, and the next version declares a new priority of another type.
+	struct CDropRedeclareV1Row
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Name;
+		NStr::CStr m_Priority;
+	};
+
+	struct CDropRedeclareV2Row
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Name;
+		int64 m_Priority = 0;
+	};
+
+	constexpr auto gc_DropRedeclareV1Table = fg_SqlTable<CDropRedeclareV1Row>
+		(
+			NStr::gc_Str<"drop_redeclare_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropRedeclareV1Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropRedeclareV1Row::m_Name)
+				, fg_SqlColumn(NStr::gc_Str<"priority">, &CDropRedeclareV1Row::m_Priority)
+			)
+		)
+	;
+
+	constexpr auto gc_DropRedeclareV2Table = fg_SqlTable<CDropRedeclareV2Row>
+		(
+			NStr::gc_Str<"drop_redeclare_test">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropRedeclareV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropRedeclareV2Row::m_Name)
+				, fg_SqlColumn(NStr::gc_Str<"priority">, &CDropRedeclareV2Row::m_Priority, ESqlColumnFlag::mc_None, NStr::gc_Str<"0">)
+			)
+		)
+	;
+
+	constexpr auto gc_InsertDropRedeclareV1 = fg_SqlPreparedInsert(gc_DropRedeclareV1Table);
+	constexpr auto gc_SelectDropRedeclareV2ByName = fg_SqlPreparedSelect(gc_DropRedeclareV2Table).f_Where(fg_SqlParamEq<&CDropRedeclareV2Row::m_Name>());
+
+	constexpr auto gc_DropRedeclareV1Database = fg_SqlDatabase(NStr::gc_Str<"drop_redeclare_database">, gc_DropRedeclareV1Table);
+	constexpr auto gc_DropRedeclareV2Database = fg_SqlDatabase(NStr::gc_Str<"drop_redeclare_database">, gc_DropRedeclareV2Table);
+	constexpr auto gc_DropRedeclareV1SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"drop_redeclare_0001">, gc_DropRedeclareV1Database);
+	constexpr auto gc_DropRedeclareV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"drop_redeclare_0002">, gc_DropRedeclareV2Database);
+	constexpr auto gc_DropRedeclareV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_DropRedeclareV1SchemaVersion));
+	constexpr auto gc_DropRedeclareV2SchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_DropRedeclareV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_DropRedeclareV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"drop_redeclare_test">, NStr::gc_Str<"priority">))
 		)
 	;
 
@@ -2543,6 +2993,22 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	constexpr auto gc_AdoptForeignKeyDatabase = fg_SqlDatabase(NStr::gc_Str<"adopt_fk_database">, gc_AdoptForeignKeyParentTable, gc_AdoptForeignKeyChildTable);
 	constexpr auto gc_AdoptForeignKeySchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"adopt_fk_0001">, gc_AdoptForeignKeyDatabase);
 	constexpr auto gc_AdoptForeignKeySchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptForeignKeySchemaVersion));
+
+	// The first version tracks the child, whose foreign key references a parent that only the second version declares.
+	constexpr auto gc_AdoptForeignKeyParentLaterV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_fk_parent_later_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_fk_database">, gc_AdoptForeignKeyChildTable)
+		)
+	;
+	constexpr auto gc_AdoptForeignKeyParentLaterV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"adopt_fk_parent_later_0002">, gc_AdoptForeignKeyDatabase);
+	constexpr auto gc_AdoptForeignKeyParentLaterV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptForeignKeyParentLaterV1SchemaVersion));
+	constexpr auto gc_AdoptForeignKeyParentLaterSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_AdoptForeignKeyParentLaterV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_AdoptForeignKeyParentLaterV2SchemaVersion)
+		)
+	;
 
 	constexpr auto gc_AdoptLaterMarkerTable = fg_SqlTable<CAdoptRow>
 		(
@@ -2874,6 +3340,48 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		(
 			fg_SqlSchemaMigration(gc_FkVersion1SchemaVersion)
 			, fg_SqlSchemaMigration(gc_FkParentDroppedSchemaVersion, fg_SqlDropTable(NStr::gc_Str<"fk_parent">))
+		)
+	;
+
+	// Rebuilding the parent must not keep a child foreign key that the target leaves out, nor duplicate one that the target renames.
+	constexpr auto gc_FkChildKeyRenamedTable = fg_SqlTable<CFkChildRow>
+		(
+			NStr::gc_Str<"fk_child">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CFkChildRow::m_ID, ESqlColumnFlag::mc_PrimaryKey | ESqlColumnFlag::mc_AutoIncrement)
+				, fg_SqlColumn(NStr::gc_Str<"parent_id">, &CFkChildRow::m_ParentID)
+			)
+			, fg_SqlIndexes(fg_SqlIndex<&CFkChildRow::m_ParentID>(NStr::gc_Str<"fk_child_parent_id">))
+			, fg_SqlConstraints
+			(
+				fg_SqlForeignKey<&CFkChildRow::m_ParentID>
+				(
+					NStr::gc_Str<"fk_child_parent_renamed_fk">
+					, fg_SqlReferences<&CFkParentRow::m_ID>(gc_FkParentTable)
+					, ESqlForeignKeyAction::mc_Cascade
+				)
+			)
+		)
+	;
+
+	constexpr auto gc_FkChildKeyOmittedSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"fk_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"fk_database">, gc_FkParentTable, gc_FkChildWithoutForeignKeyTable)
+		)
+	;
+	constexpr auto gc_FkChildKeyOmittedAfterParentRebuildSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_FkVersion1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_FkChildKeyOmittedSchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"fk_parent">))
+		)
+	;
+	constexpr auto gc_FkChildKeyRenamedSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"fk_0002">, fg_SqlDatabase(NStr::gc_Str<"fk_database">, gc_FkParentTable, gc_FkChildKeyRenamedTable));
+	constexpr auto gc_FkChildKeyRenamedAfterParentRebuildSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_FkVersion1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_FkChildKeyRenamedSchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"fk_parent">))
 		)
 	;
 
@@ -3321,6 +3829,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseAddColumnWithExpressionDefault(FCreateBackend _fCreateBackend);
 
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseDropColumnWithAddedColumn(FCreateBackend _fCreateBackend);
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseDropColumnRedeclared(FCreateBackend _fCreateBackend);
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRenameColumnWithCheck(FCreateBackend _fCreateBackend);
 
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseSameShapedTablePreparedCache(FCreateBackend _fCreateBackend);
@@ -3329,11 +3838,13 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseAdoptUntrackedExistingTable(FCreateBackend _fCreateBackend);
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseAdoptRejectsUndeclaredConstraints(FCreateBackend _fCreateBackend);
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseAdoptKeepsForeignKeyBehavior(FCreateBackend _fCreateBackend, bool _bDeleteSetColumns);
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseAdoptParentKeepsTrackedChildForeignKey(FCreateBackend _fCreateBackend);
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRejectsViewNamedLikeTable(FCreateBackend _fCreateBackend);
 
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseDropColumnReusedConstraint(FCreateBackend _fCreateBackend);
 
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseForeignKeyRebuildMigration(FCreateBackend _fCreateBackend);
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseParentRebuildChildForeignKeyChanges(FCreateBackend _fCreateBackend);
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRecreatedTableForeignKeys(FCreateBackend _fCreateBackend, NStr::CStr _DropParentSql);
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseDropReferencedTable(FCreateBackend _fCreateBackend);
 

@@ -549,7 +549,11 @@ namespace NMib::NSQL::NPrivate
 			, mc_Scope
 		};
 
-		NException::CExceptionPointer f_CheckScopeEnd(NStr::CStr const &_Name) const;
+		NException::CExceptionPointer f_StartScopeEnd(NStr::CStr const &_Name);
+		NException::CExceptionPointer f_CheckReleaseEndsNoOpenScope(NStr::CStr const &_Name) const;
+		NException::CExceptionPointer f_CheckSavepointReleaseEndsNoOpenScope(NStr::CStr const &_Name) const;
+		NException::CExceptionPointer f_CheckNoEndedOpenScope() const;
+		bool f_HasOpenScope() const;
 		void f_Created(NStr::CStr const &_Name, EKind _Kind);
 		void f_Released(NStr::CStr const &_Name);
 		void f_RolledBackTo(NStr::CStr const &_Name);
@@ -562,8 +566,11 @@ namespace NMib::NSQL::NPrivate
 		};
 
 		umint fp_Find(NStr::CStr const &_Name) const;
+		bool fp_EnclosesScope(NStr::CStr const &_Name) const;
+		void fp_EndSavepointsFrom(umint _iSavepoint);
 
 		NContainer::TCVector<CSavepoint> mp_Savepoints;
+		NContainer::TCVector<NStr::CStr> mp_EndedOpenScopes; // Scopes still running after an enclosing savepoint ended their savepoint
 	};
 
 	// A stream keeps its transaction busy. Committing after a callback returns such a stream would wait for rows only the commit's caller can read.
@@ -572,4 +579,10 @@ namespace NMib::NSQL::NPrivate
 
 	template <typename tf_FFunction, typename tf_CTransaction>
 	auto fg_SqlCallScopeFunction(tf_FFunction &&_fFunction, tf_CTransaction &&_Transaction) -> decltype(_fFunction(fg_Forward<tf_CTransaction>(_Transaction)));
+	template <typename tf_FBuild>
+	auto fg_SqlBuildOperation(tf_FBuild &&_fBuild) -> NConcurrency::TCWrapped<decltype(_fBuild())>;
+	template <typename tf_CActor, typename tf_CActorClass, typename tf_CReturn, typename tf_COperation, typename tf_FBuild>
+	auto fg_SqlCallWithOperation(tf_CActor &_Actor, NConcurrency::TCFuture<tf_CReturn>(tf_CActorClass:: *_fFunction)(tf_COperation _Operation), tf_FBuild &&_fBuild)
+		-> NConcurrency::TCFuture<tf_CReturn>
+	;
 }

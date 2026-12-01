@@ -279,9 +279,26 @@ namespace NMib::NSQL::NPrivate
 		}
 	}
 
+	bool fg_SqliteColumnIsGenerated(CSqlColumnDescription const &_Column)
+	{
+		CNonPortableColumnOptions const *pNonPortableOptions = _Column.f_NonPortableOptions(NStr::gc_Str<"sqlite">.m_Str);
+		return pNonPortableOptions && !pNonPortableOptions->m_pGeneratedSql->f_IsEmpty();
+	}
+
+	NStr::CStr const &fg_SqliteColumnDefaultSql(CSqlColumnDescription const &_Column)
+	{
+		CNonPortableColumnOptions const *pNonPortableOptions = _Column.f_NonPortableOptions(NStr::gc_Str<"sqlite">.m_Str);
+		if (pNonPortableOptions && !pNonPortableOptions->m_pDefaultSql->f_IsEmpty())
+			return *pNonPortableOptions->m_pDefaultSql;
+
+		return _Column.f_DefaultSql();
+	}
+
 	// SQLite cannot alter most column and constraint definitions in place, so those changes require a rebuild.
 	auto fg_SqliteTableNeedsRebuild(CSqlTableDescription const &_Table, CSqlSchemaVersionDescription const *_pPreviousSchema) -> NConcurrency::TCWrapped<bool>
 	{
+		using namespace NStr;
+
 		if (!_pPreviousSchema)
 			co_return false;
 
@@ -290,6 +307,8 @@ namespace NMib::NSQL::NPrivate
 		if (!pPreviousTable)
 			co_return true;
 
+		// The checks below the early returns are for a table that keeps its definition. A rebuild recreates the table from its declaration, as a
+		// fresh database at this version has it, and checks the columns it would drop before copying.
 		for (auto const &Constraint : _Table.m_Constraints)
 		{
 			bool bUnchanged = false;
@@ -303,6 +322,57 @@ namespace NMib::NSQL::NPrivate
 				co_return true;
 		}
 
+		// SQLite keeps enforcing a constraint that the table no longer declares, so leaving one out needs a migration that rebuilds the table.
+		// A constraint declared under another name with the same definition enforces the same rule.
+		for (auto const &PreviousConstraint : pPreviousTable->m_Constraints)
+		{
+			bool bDeclared = false;
+			for (auto const &Constraint : _Table.m_Constraints)
+			{
+				CSqlConstraintDescription NamedPreviousConstraint = PreviousConstraint;
+				NamedPreviousConstraint.m_pName = Constraint.m_pName;
+				if (Constraint.f_Name() == PreviousConstraint.f_Name() || fg_SqliteConstraintDefinitionSql(NamedPreviousConstraint) == fg_SqliteConstraintDefinitionSql(Constraint))
+				{
+					bDeclared = true;
+					break;
+				}
+			}
+
+			if (!bDeclared)
+			{
+				co_return DMibErrorDatabaseInstance
+					(
+						"SQLite constraint '{}' of table '{}' is no longer declared, which needs a migration that rebuilds the table"_f << PreviousConstraint.f_Name() << _Table.f_Name()
+					)
+				;
+			}
+		}
+
+		// SQLite keeps a column that the table no longer declares, and a required one would make every insert of the declared columns fail.
+		// Only an INTEGER PRIMARY KEY fills itself, since it aliases the rowid of the tables created from the schema. A unique column with a constant
+		// default takes only one row that leaves it out, so a schema that leaves out such a column drops it with a migration.
+		for (auto const &PreviousColumn : pPreviousTable->m_Columns)
+		{
+			NException::CExceptionPointer pTypeException;
+			bool bRowidAlias = PreviousColumn.f_IsPrimaryKey() && fg_SqliteColumnType(PreviousColumn.m_Type, pTypeException) == "INTEGER";
+			bool bRequired = !PreviousColumn.f_IsNullable() && fg_SqliteColumnDefaultSql(PreviousColumn).f_IsEmpty() && !bRowidAlias && !fg_SqliteColumnIsGenerated(PreviousColumn);
+			if (!bRequired)
+				continue;
+
+			bool bDeclared = false;
+			for (auto const &Column : _Table.m_Columns)
+				bDeclared = bDeclared || NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase(Column.f_Name(), PreviousColumn.f_Name());
+
+			if (!bDeclared)
+			{
+				co_return DMibErrorDatabaseInstance
+					(
+						"SQLite column '{}.{}' requires a value and is no longer declared, which needs a migration that drops it"_f << _Table.f_Name() << PreviousColumn.f_Name()
+					)
+				;
+			}
+		}
+
 		for (auto const &Column : _Table.m_Columns)
 		{
 			for (auto const &PreviousColumn : pPreviousTable->m_Columns)
@@ -310,7 +380,10 @@ namespace NMib::NSQL::NPrivate
 				if (!NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase(PreviousColumn.f_Name(), Column.f_Name()))
 					continue;
 
-				// SQLite uses ASCII-only case folding, so a change of case keeps the column's identity.
+				// SQLite uses ASCII-only case folding, so a change of case keeps the column's identity. The rebuild converts stored values to a
+				// changed type, as an explicit rebuild does, so a schema version that changes a type accepts the conversion, such as large int64 values rounded in fp64.
+				// Every integer type is INTEGER in SQLite, so a version that narrows an integer field relies on the stored values fitting the new range; a value
+				// outside it fails when a typed read decodes it.
 				CSqlColumnDescription NamedPreviousColumn = PreviousColumn;
 				NamedPreviousColumn.m_pName = Column.m_pName;
 				if (co_await fg_SqliteColumnDefinitionSql(NamedPreviousColumn) != co_await fg_SqliteColumnDefinitionSql(Column))
@@ -319,12 +392,6 @@ namespace NMib::NSQL::NPrivate
 		}
 
 		co_return false;
-	}
-
-	bool fg_SqliteColumnIsGenerated(CSqlColumnDescription const &_Column)
-	{
-		CNonPortableColumnOptions const *pNonPortableOptions = _Column.f_NonPortableOptions(NStr::gc_Str<"sqlite">.m_Str);
-		return pNonPortableOptions && !pNonPortableOptions->m_pGeneratedSql->f_IsEmpty();
 	}
 
 	NContainer::TCVector<NStr::CStr const *> fg_SqliteCommonColumns(CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable)
@@ -353,15 +420,6 @@ namespace NMib::NSQL::NPrivate
 		return ExistingColumns;
 	}
 
-	NStr::CStr const &fg_SqliteColumnDefaultSql(CSqlColumnDescription const &_Column)
-	{
-		CNonPortableColumnOptions const *pNonPortableOptions = _Column.f_NonPortableOptions(NStr::gc_Str<"sqlite">.m_Str);
-		if (pNonPortableOptions && !pNonPortableOptions->m_pDefaultSql->f_IsEmpty())
-			return *pNonPortableOptions->m_pDefaultSql;
-
-		return _Column.f_DefaultSql();
-	}
-
 	bool fg_SqliteColumnNeedsRebuildToAdd(CSqlColumnDescription const &_Column)
 	{
 		// ADD COLUMN rejects UNIQUE and PRIMARY KEY columns, and rejects STORED generated columns on a populated table.
@@ -385,7 +443,8 @@ namespace NMib::NSQL::NPrivate
 		)
 		-> ch8 const *
 	{
-		// A copied INTEGER PRIMARY KEY already supplies the new table's rowid, so the insert does not need a separate rowid value.
+		// A copied INTEGER PRIMARY KEY already supplies the new table's rowid, so the insert does not need a separate rowid value. When the old key did
+		// not alias the rowid, as in an adopted INT PRIMARY KEY table, the rowids become the keys, so nothing may refer to the rowids of a table with a key.
 		NStr::CStr const *pRowidAliasColumn = nullptr;
 		NContainer::TCVector<NStr::CStr const *> PrimaryKeyColumns;
 		for (auto const &Column : _Table.m_Columns)
@@ -433,10 +492,19 @@ namespace NMib::NSQL::NPrivate
 		return nullptr;
 	}
 
-	auto fg_SqliteRebuildTableStatementsFromPrevious(CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable)
+	// _pDroppedColumn names the column that a migration drops, which the copy leaves out as fg_SqliteRebuildTable does.
+	auto fg_SqliteRebuildTableStatementsFromPrevious(CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable, NStr::CStr const *_pDroppedColumn)
 		-> NConcurrency::TCWrapped<NContainer::TCVector<NStr::CStr>>
 	{
 		auto ExistingColumns = fg_SqliteCommonColumns(_Table, _pPreviousTable);
+		if (_pDroppedColumn)
+		{
+			for (umint iColumn = ExistingColumns.f_GetLen(); iColumn-- > 0;)
+			{
+				if (NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase(*ExistingColumns[iColumn], *_pDroppedColumn))
+					ExistingColumns.f_Remove(iColumn);
+			}
+		}
 
 		// Tables created from the schema have rowids.
 		ch8 const *pCopiedRowid = nullptr;
@@ -475,7 +543,13 @@ namespace NMib::NSQL::NPrivate
 					co_return DMibErrorDatabaseInstance("Cannot rebuild SQLite table that is not present in target schema: {}"_f << *_Operation.m_pTableName);
 
 				CSqlTableDescription const *pPreviousTable = _pPreviousSchema ? fg_SqliteFindTable(*_pPreviousSchema, *_Operation.m_pTableName) : nullptr;
-				Statements = co_await fg_SqliteRebuildTableStatementsFromPrevious(fg_SqliteRebuildTableKeepingLaterDrops(_Migration, _Operation, *pTable, pPreviousTable), pPreviousTable);
+				Statements = co_await fg_SqliteRebuildTableStatementsFromPrevious
+					(
+						fg_SqliteRebuildTableKeepingLaterDrops(_Migration, _Operation, *pTable, pPreviousTable)
+						, pPreviousTable
+						, nullptr
+					)
+				;
 
 				break;
 			}
@@ -512,7 +586,13 @@ namespace NMib::NSQL::NPrivate
 					}
 				}
 
-				Statements = co_await fg_SqliteRebuildTableStatementsFromPrevious(fg_SqliteRebuildTableKeepingLaterDrops(_Migration, _Operation, *pTable, pPreviousTable), pPreviousTable);
+				Statements = co_await fg_SqliteRebuildTableStatementsFromPrevious
+					(
+						fg_SqliteRebuildTableKeepingLaterDrops(_Migration, _Operation, *pTable, pPreviousTable)
+						, pPreviousTable
+						, _Operation.m_pOldName
+					)
+				;
 
 				break;
 			}
@@ -653,7 +733,7 @@ namespace NMib::NSQL::NPrivate
 					}
 				}
 
-				for (auto &Statement : co_await fg_SqliteRebuildTableStatementsFromPrevious(Table, pPreviousTable))
+				for (auto &Statement : co_await fg_SqliteRebuildTableStatementsFromPrevious(Table, pPreviousTable, nullptr))
 					Statements.f_InsertLast(fg_Move(Statement));
 			}
 			else
@@ -730,6 +810,7 @@ namespace NMib::NSQL::NPrivate
 			{
 				NStr::CStr::CAppender Appender(Sql);
 				// OR ABORT overrides the table's conflict clauses so IGNORE or REPLACE cannot silently discard a source row during the copy.
+				// A declared INTEGER PRIMARY KEY assigns a key to a copied NULL, so an adopted or migrated table must not store NULL in that column.
 				Appender += "INSERT OR ABORT INTO ";
 				fg_SqliteAppendQuotedIdentifier(Appender, _Table.f_Name());
 				if (_pCopiedRowid)
@@ -842,10 +923,11 @@ namespace NMib::NSQL::NPrivate
 		if (bAutoIncrement)
 		{
 			// The copied rows only advance the sequence to the highest surviving ID. Keep the old high-water mark to avoid reusing deleted IDs.
-			// sqlite_sequence has no unique key on name, so it cannot be upserted by name.
+			// sqlite_sequence has no unique key on name, so it cannot be upserted by name. An AUTOINCREMENT table in temp, such as the adoption check's,
+			// leaves a temp.sqlite_sequence that an unqualified name would resolve to.
 			auto fAppendSequenceOfTable = [&](NStr::CStr::CAppender &_Appender, NStr::CStr const &_TableName)
 				{
-					_Appender += "(SELECT seq FROM sqlite_sequence WHERE name = ";
+					_Appender += "(SELECT seq FROM main.sqlite_sequence WHERE name = ";
 					fg_SqliteAppendStringLiteral(_Appender, _TableName);
 					_Appender += ")";
 				}
@@ -854,7 +936,7 @@ namespace NMib::NSQL::NPrivate
 			NStr::CStr UpdateSql;
 			{
 				NStr::CStr::CAppender Appender(UpdateSql);
-				Appender += "UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(";
+				Appender += "UPDATE main.sqlite_sequence SET seq = MAX(seq, COALESCE(";
 				fAppendSequenceOfTable(Appender, OldTableName);
 				Appender += ", 0)) WHERE name = ";
 				fg_SqliteAppendStringLiteral(Appender, _Table.f_Name());
@@ -864,11 +946,11 @@ namespace NMib::NSQL::NPrivate
 			NStr::CStr InsertSql;
 			{
 				NStr::CStr::CAppender Appender(InsertSql);
-				Appender += "INSERT INTO sqlite_sequence (name, seq) SELECT ";
+				Appender += "INSERT INTO main.sqlite_sequence (name, seq) SELECT ";
 				fg_SqliteAppendStringLiteral(Appender, _Table.f_Name());
-				Appender += ", seq FROM sqlite_sequence WHERE name = ";
+				Appender += ", seq FROM main.sqlite_sequence WHERE name = ";
 				fg_SqliteAppendStringLiteral(Appender, OldTableName);
-				Appender += " AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ";
+				Appender += " AND NOT EXISTS (SELECT 1 FROM main.sqlite_sequence WHERE name = ";
 				fg_SqliteAppendStringLiteral(Appender, _Table.f_Name());
 				Appender += ")";
 			}
@@ -912,8 +994,10 @@ namespace NMib::NSQL::NPrivate
 		return true;
 	}
 
-	// _pPreviousTable is null if no previous version declares the table.
-	auto fg_SqliteRebuildTable(CSQLiteDatabaseHandle &_Database, CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable) -> NConcurrency::TCWrapped<void>
+	// _pPreviousTable is null if no previous version declares the table. _pDroppedColumn names the column that a migration drops, which the copy
+	// leaves out, so a column of the same name that _Table declares takes its default as the column PostgreSQL adds after the drop does.
+	auto fg_SqliteRebuildTable(CSQLiteDatabaseHandle &_Database, CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable, NStr::CStr const *_pDroppedColumn)
+		-> NConcurrency::TCWrapped<void>
 	{
 		using namespace NStr;
 
@@ -925,6 +1009,9 @@ namespace NMib::NSQL::NPrivate
 		{
 			// SQLite computes generated columns and rejects explicit values for them in the copy.
 			if (fg_SqliteColumnIsGenerated(Column))
+				continue;
+
+			if (_pDroppedColumn && NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase(Column.f_Name(), *_pDroppedColumn))
 				continue;
 
 			if (co_await _Database.f_HasColumn(_Table.f_Name(), Column.f_Name()))
@@ -998,6 +1085,7 @@ namespace NMib::NSQL::NPrivate
 		}
 
 		// Triggers on other tables and views keep their SQL text. A dropped column can break them even through an intermediate view.
+		// Qualifiers are not resolved, so a same-named column of another table in the same view or trigger also refuses the rebuild.
 		if (!DroppedColumns.f_IsEmpty())
 		{
 			auto Others = co_await _Database.f_SelectRaw
@@ -1108,7 +1196,9 @@ namespace NMib::NSQL::NPrivate
 			co_await _Database.f_Execute(Sql);
 
 		// SELECT * can change a view's column count without an explicit reference to the dropped column.
-		// SQLite reports the mismatch only when the view is used, so check that dependent views still prepare.
+		// SQLite reports the mismatch only when the view is used, so check that dependent views still prepare. A trigger body is checked only when
+		// the trigger fires, so a migration that changes the columns of a table or their order must also update the triggers that depend on its
+		// column list, such as SELECT * from it or INSERT INTO it ... VALUES without a column list.
 		for (umint iView = 0; iView < Views.m_Rows.f_GetLen(); ++iView)
 		{
 			if (!ViewDepends[iView])
@@ -1276,7 +1366,7 @@ namespace NMib::NSQL::NPrivate
 				if (auto pException = co_await fg_SqliteCheckNoUndeclaredColumns(_Database, Table, &_Migration, pPlannedTable))
 					co_return fg_Move(pException);
 
-				co_return fg_SqliteRebuildTable(_Database, Table, pPlannedTable);
+				co_return fg_SqliteRebuildTable(_Database, Table, pPlannedTable, nullptr);
 			}
 		case ESqlSchemaMigrationOperationType::mc_DropTable: co_return fg_SqliteDropTable(_Database, *_Operation.m_pTableName);
 		case ESqlSchemaMigrationOperationType::mc_DropColumn:
@@ -1287,6 +1377,7 @@ namespace NMib::NSQL::NPrivate
 
 				if (co_await _Database.f_HasColumn(*_Operation.m_pTableName, *_Operation.m_pOldName))
 				{
+					// The drop rebuilds the table to the target schema, so a backfill that the target's constraints need must come before the drop in the migration.
 					CSqlTableDescription const *pPlannedTable = fg_SqliteFindTable(_PlannedSchema, *_Operation.m_pTableName);
 					CSqlTableDescription Table = fg_SqliteRebuildTableKeepingLaterDrops(_Migration, _Operation, *pTable, pPlannedTable);
 
@@ -1294,7 +1385,7 @@ namespace NMib::NSQL::NPrivate
 					if (auto pException = co_await fg_SqliteCheckNoUndeclaredColumns(_Database, Table, &_Migration, nullptr))
 						co_return fg_Move(pException);
 
-					co_return fg_SqliteRebuildTable(_Database, Table, pPlannedTable);
+					co_return fg_SqliteRebuildTable(_Database, Table, pPlannedTable, _Operation.m_pOldName);
 				}
 
 				break;
@@ -1337,10 +1428,7 @@ namespace NMib::NSQL::NPrivate
 
 		for (auto const &TableName : _DroppedTables)
 		{
-			// Check the current schema because a later version can recreate the table.
-			if (co_await _Database.f_HasTable(TableName))
-				continue;
-
+			// A table that a later version recreates can lack columns that a view reads, so views are prepared against the final schema either way.
 			auto Views = co_await _Database.f_SelectRaw(NStr::CStr("SELECT name, sql FROM sqlite_master WHERE type = 'view' AND sql IS NOT NULL"), {});
 			for (auto const &View : Views.m_Rows)
 			{
@@ -1361,6 +1449,11 @@ namespace NMib::NSQL::NPrivate
 				if (!CheckResult)
 					co_return DMibErrorDatabaseInstance("SQLite view '{}' fails after the migration drops table '{}': {}"_f << ViewName << TableName << CheckResult.f_GetExceptionStr());
 			}
+
+			// Check the current schema because a later version can recreate the table. A trigger that uses a column the recreated table lacks fails when it
+			// fires, so a migration that recreates a table with fewer columns must also update such triggers.
+			if (co_await _Database.f_HasTable(TableName))
+				continue;
 
 			auto Triggers = co_await _Database.f_SelectRaw(NStr::CStr("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL"), {});
 			for (auto const &Trigger : Triggers.m_Rows)
@@ -1618,6 +1711,75 @@ namespace NMib::NSQL::NPrivate
 		return Tokens;
 	}
 
+	struct CSqliteEncodedExpression
+	{
+		NStr::CStr m_Expression; // Stores encoded tokens for comparison.
+		NStr::CStr m_Sql;        // Preserves the original spelling for diagnostics.
+		umint m_iEnd = 0;        // Indexes the closing parenthesis, or the end of the tokens when it is missing.
+	};
+
+	// Encodes the expression inside the parentheses that open at token _iOpen.
+	CSqliteEncodedExpression fg_SqliteEncodeParenthesizedExpression(NStr::CStr const &_Sql, NContainer::TCVector<CSqliteSqlToken> const &_Tokens, umint _iOpen)
+	{
+		CSqliteEncodedExpression Encoded;
+		umint Depth = 0;
+		umint iExpression = _iOpen;
+		aint iSqlStart = -1;
+		aint iSqlEnd = -1;
+		for (; iExpression < _Tokens.f_GetLen(); ++iExpression)
+		{
+			auto const &Token = _Tokens[iExpression];
+			if (Token.m_Kind == CSqliteSqlToken::EKind::mc_Symbol && Token.m_Text == "(")
+			{
+				if (Depth++ == 0)
+					continue;
+			}
+			else if (Token.m_Kind == CSqliteSqlToken::EKind::mc_Symbol && Token.m_Text == ")")
+			{
+				if (--Depth == 0)
+					break;
+			}
+
+			// Encode each token's kind and length so a quoted name containing spaces or operators cannot match multiple tokens.
+			// A plain quoted name can match its unquoted form unless the unquoted token is a keyword or Boolean literal.
+			ch8 Kind = 'p';
+			if (Token.m_Kind == CSqliteSqlToken::EKind::mc_Word)
+				Kind = 'w';
+			else if (Token.m_Kind == CSqliteSqlToken::EKind::mc_String)
+				Kind = 's';
+			else if (Token.m_Kind == CSqliteSqlToken::EKind::mc_QuotedIdentifier)
+			{
+				bool bPlainName = !Token.m_Text.f_IsEmpty() && !(Token.m_Text[0] >= '0' && Token.m_Text[0] <= '9');
+				for (aint iChar = 0; iChar < Token.m_Text.f_GetLen() && bPlainName; ++iChar)
+				{
+					ch8 Char = Token.m_Text[iChar];
+					bPlainName = (Char >= 'a' && Char <= 'z') || (Char >= '0' && Char <= '9') || Char == '_' || Char == '$' || uint8(Char) >= 0x80;
+				}
+
+				if (bPlainName && (sqlite3_keyword_check(Token.m_Text.f_GetStr(), int(Token.m_Text.f_GetLen())) != 0 || Token.m_Text == "true" || Token.m_Text == "false"))
+					bPlainName = false;
+
+				Kind = bPlainName ? 'w' : 'q';
+			}
+
+			{
+				using namespace NStr;
+
+				Encoded.m_Expression += "{}{}:{};"_f << Kind << Token.m_Text.f_GetLen() << Token.m_Text;
+			}
+
+			if (iSqlStart < 0)
+				iSqlStart = Token.m_iStart;
+			iSqlEnd = Token.m_iEnd;
+		}
+
+		if (iSqlStart >= 0)
+			Encoded.m_Sql = NStr::CStr(_Sql.f_GetStr() + iSqlStart, iSqlEnd - iSqlStart);
+
+		Encoded.m_iEnd = iExpression;
+		return Encoded;
+	}
+
 	// Returns both column and table CHECK constraints, with expressions encoded for comparison.
 	NContainer::TCVector<CSqliteCheckConstraint> fg_SqliteTableChecks(NStr::CStr const &_CreateTableSql)
 	{
@@ -1635,65 +1797,78 @@ namespace NMib::NSQL::NPrivate
 			if (iToken >= 2 && Tokens[iToken - 2].m_Kind == CSqliteSqlToken::EKind::mc_Word && Tokens[iToken - 2].m_Text == "constraint")
 				Check.m_Name = Tokens[iToken - 1].m_Text;
 
-			umint Depth = 0;
-			umint iExpression = iToken + 1;
-			aint iSqlStart = -1;
-			aint iSqlEnd = -1;
-			for (; iExpression < Tokens.f_GetLen(); ++iExpression)
-			{
-				auto const &Token = Tokens[iExpression];
-				if (Token.m_Kind == CSqliteSqlToken::EKind::mc_Symbol && Token.m_Text == "(")
-				{
-					if (Depth++ == 0)
-						continue;
-				}
-				else if (Token.m_Kind == CSqliteSqlToken::EKind::mc_Symbol && Token.m_Text == ")")
-				{
-					if (--Depth == 0)
-						break;
-				}
-
-				// Encode each token's kind and length so a quoted name containing spaces or operators cannot match multiple tokens.
-				// A plain quoted name can match its unquoted form unless the unquoted token is a keyword or Boolean literal.
-				ch8 Kind = 'p';
-				if (Token.m_Kind == CSqliteSqlToken::EKind::mc_Word)
-					Kind = 'w';
-				else if (Token.m_Kind == CSqliteSqlToken::EKind::mc_String)
-					Kind = 's';
-				else if (Token.m_Kind == CSqliteSqlToken::EKind::mc_QuotedIdentifier)
-				{
-					bool bPlainName = !Token.m_Text.f_IsEmpty() && !(Token.m_Text[0] >= '0' && Token.m_Text[0] <= '9');
-					for (aint iChar = 0; iChar < Token.m_Text.f_GetLen() && bPlainName; ++iChar)
-					{
-						ch8 Char = Token.m_Text[iChar];
-						bPlainName = (Char >= 'a' && Char <= 'z') || (Char >= '0' && Char <= '9') || Char == '_' || Char == '$' || uint8(Char) >= 0x80;
-					}
-
-					if (bPlainName && (sqlite3_keyword_check(Token.m_Text.f_GetStr(), int(Token.m_Text.f_GetLen())) != 0 || Token.m_Text == "true" || Token.m_Text == "false"))
-						bPlainName = false;
-
-					Kind = bPlainName ? 'w' : 'q';
-				}
-
-				{
-					using namespace NStr;
-
-					Check.m_Expression += "{}{}:{};"_f << Kind << Token.m_Text.f_GetLen() << Token.m_Text;
-				}
-
-				if (iSqlStart < 0)
-					iSqlStart = Token.m_iStart;
-				iSqlEnd = Token.m_iEnd;
-			}
-
-			if (iSqlStart >= 0)
-				Check.m_Sql = NStr::CStr(_CreateTableSql.f_GetStr() + iSqlStart, iSqlEnd - iSqlStart);
+			auto Encoded = fg_SqliteEncodeParenthesizedExpression(_CreateTableSql, Tokens, iToken + 1);
+			Check.m_Expression = fg_Move(Encoded.m_Expression);
+			Check.m_Sql = fg_Move(Encoded.m_Sql);
 
 			Checks.f_InsertLast(fg_Move(Check));
-			iToken = iExpression;
+			iToken = Encoded.m_iEnd;
 		}
 
 		return Checks;
+	}
+
+	struct CSqliteGeneratedExpression
+	{
+		NStr::CStr m_Column; // Stores the case-folded column name.
+		CSqliteEncodedExpression m_Expression;
+	};
+
+	// Returns the expressions of generated columns, encoded for comparison. AS followed by a parenthesis directly in a column definition only introduces a generated
+	// column; CAST uses AS inside its own parentheses.
+	NContainer::TCVector<CSqliteGeneratedExpression> fg_SqliteGeneratedExpressions(NStr::CStr const &_CreateTableSql)
+	{
+		auto Tokens = fg_SqliteNormalizedTokens(_CreateTableSql);
+		NContainer::TCVector<CSqliteGeneratedExpression> Expressions;
+		umint Depth = 0;
+		umint iDefinitionStart = 0;
+		for (umint iToken = 0; iToken < Tokens.f_GetLen(); ++iToken)
+		{
+			auto const &Token = Tokens[iToken];
+			bool bSymbol = Token.m_Kind == CSqliteSqlToken::EKind::mc_Symbol;
+			if (bSymbol && Token.m_Text == "(")
+			{
+				if (++Depth == 1)
+					iDefinitionStart = iToken + 1;
+
+				continue;
+			}
+
+			if (bSymbol && Token.m_Text == ")")
+			{
+				if (Depth > 0)
+					--Depth;
+
+				continue;
+			}
+
+			if (Depth != 1)
+				continue;
+
+			if (bSymbol && Token.m_Text == ",")
+			{
+				iDefinitionStart = iToken + 1;
+				continue;
+			}
+
+			bool bGenerated
+				= Token.m_Kind == CSqliteSqlToken::EKind::mc_Word
+				&& Token.m_Text == "as"
+				&& iDefinitionStart < iToken
+				&& iToken + 1 < Tokens.f_GetLen()
+				&& Tokens[iToken + 1].m_Kind == CSqliteSqlToken::EKind::mc_Symbol
+				&& Tokens[iToken + 1].m_Text == "("
+			;
+			if (!bGenerated)
+				continue;
+
+			auto Encoded = fg_SqliteEncodeParenthesizedExpression(_CreateTableSql, Tokens, iToken + 1);
+			umint iEnd = Encoded.m_iEnd;
+			Expressions.f_InsertLast(CSqliteGeneratedExpression{.m_Column = Tokens[iDefinitionStart].m_Text, .m_Expression = fg_Move(Encoded)});
+			iToken = iEnd;
+		}
+
+		return Expressions;
 	}
 
 	// Returns DEFERRABLE INITIALLY DEFERRED foreign key clauses from REFERENCES through the deferral.
@@ -1845,6 +2020,80 @@ namespace NMib::NSQL::NPrivate
 
 	using CSqliteKey = NContainer::TCVector<CSqliteKeyColumn>;
 
+	// Returns the columns whose definitions declare a collation. No pragma reports the collation of a column.
+	NContainer::TCVector<CSqliteKeyColumn> fg_SqliteColumnCollations(NStr::CStr const &_CreateTableSql)
+	{
+		auto Tokens = fg_SqliteNormalizedTokens(_CreateTableSql);
+
+		NContainer::TCVector<CSqliteKeyColumn> Collations;
+		umint Depth = 0;
+		bool bDefinitionStart = false;
+		NStr::CStr const *pColumn = nullptr;
+		for (umint iToken = 0; iToken < Tokens.f_GetLen(); ++iToken)
+		{
+			auto const &Token = Tokens[iToken];
+			bool bSymbol = Token.m_Kind == CSqliteSqlToken::EKind::mc_Symbol;
+			if (bSymbol && Token.m_Text == "(")
+			{
+				if (++Depth == 1)
+					bDefinitionStart = true;
+
+				continue;
+			}
+
+			if (bSymbol && Token.m_Text == ")")
+			{
+				if (Depth > 0)
+					--Depth;
+
+				continue;
+			}
+
+			// Ignore collations inside expressions and column lists.
+			if (Depth != 1)
+				continue;
+
+			if (bSymbol && Token.m_Text == ",")
+			{
+				bDefinitionStart = true;
+				continue;
+			}
+
+			if (bDefinitionStart)
+			{
+				bDefinitionStart = false;
+				// A column named like the keyword that starts a table constraint must be quoted.
+				bool bTableConstraint
+					= Token.m_Kind == CSqliteSqlToken::EKind::mc_Word
+					&& (Token.m_Text == "constraint" || Token.m_Text == "primary" || Token.m_Text == "unique" || Token.m_Text == "check" || Token.m_Text == "foreign")
+				;
+				pColumn = bTableConstraint ? nullptr : &Token.m_Text;
+				continue;
+			}
+
+			if (pColumn && Token.m_Kind == CSqliteSqlToken::EKind::mc_Word && Token.m_Text == "collate" && iToken + 1 < Tokens.f_GetLen())
+			{
+				auto const &NameToken = Tokens[++iToken];
+				NStr::CStr CollationSql(_CreateTableSql.f_GetStr() + NameToken.m_iStart, NameToken.m_iEnd - NameToken.m_iStart);
+				Collations.f_InsertLast(CSqliteKeyColumn{.m_Name = *pColumn, .m_Collation = fg_SqliteCollationName(CollationSql)});
+			}
+		}
+
+		return Collations;
+	}
+
+	NStr::CStr fg_SqliteColumnCollation(NContainer::TCVector<CSqliteKeyColumn> const &_Collations, NStr::CStr const &_Column)
+	{
+		NStr::CStr Collation = "BINARY";
+		for (auto const &ColumnCollation : _Collations)
+		{
+			if (ColumnCollation.m_Name == _Column)
+				Collation = ColumnCollation.m_Collation;
+		}
+
+		return Collation;
+	}
+
 	struct CSqliteConstraintShape
 	{
 		CSqliteKey m_PrimaryKey;
@@ -1854,7 +2103,9 @@ namespace NMib::NSQL::NPrivate
 		NContainer::TCVector<CSqliteForeignKeyShape> m_ForeignKeys;
 		NContainer::TCVector<NStr::CStr> m_DeferredForeignKeys;
 		NContainer::TCVector<CSqliteCheckConstraint> m_Checks;
+		NContainer::TCVector<CSqliteGeneratedExpression> m_GeneratedExpressions;
 		NContainer::TCVector<NStr::CStr> m_ConflictClauses;
+		NContainer::TCVector<CSqliteKeyColumn> m_ColumnCollations;
 		bool m_bAutoIncrement = false;
 	};
 
@@ -2054,9 +2305,11 @@ namespace NMib::NSQL::NPrivate
 		if (CreateSql.m_Rows.f_GetLen() == 1)
 		{
 			Shape.m_Checks = fg_SqliteTableChecks(fText(CreateSql.m_Rows[0].m_Values[0]));
+			Shape.m_GeneratedExpressions = fg_SqliteGeneratedExpressions(fText(CreateSql.m_Rows[0].m_Values[0]));
 			Shape.m_DeferredForeignKeys = fg_SqliteDeferredForeignKeys(fText(CreateSql.m_Rows[0].m_Values[0]));
 			Shape.m_bAutoIncrement = fg_SqliteHasAutoIncrement(fText(CreateSql.m_Rows[0].m_Values[0]));
 			Shape.m_ConflictClauses = fg_SqliteConflictClauses(fText(CreateSql.m_Rows[0].m_Values[0]));
+			Shape.m_ColumnCollations = fg_SqliteColumnCollations(fText(CreateSql.m_Rows[0].m_Values[0]));
 		}
 
 		co_return fg_Move(Shape);
@@ -2085,14 +2338,99 @@ namespace NMib::NSQL::NPrivate
 		return Key;
 	}
 
+	enum class ESqliteAffinity : uint8
+	{
+		mc_Blob
+		, mc_Text
+		, mc_Numeric
+		, mc_Integer
+		, mc_Real
+	};
+
+	// Follows SQLite's rules for the affinity of a declared column type. An ANY column of a STRICT table keeps values as given, so ANY counts as no affinity.
+	ESqliteAffinity fg_SqliteTypeAffinity(NStr::CStr const &_Type)
+	{
+		NStr::CStr Type = fg_SqliteLowerAscii(_Type);
+		if (Type.f_Find("int") >= 0)
+			return ESqliteAffinity::mc_Integer;
+
+		if (Type.f_Find("char") >= 0 || Type.f_Find("clob") >= 0 || Type.f_Find("text") >= 0)
+			return ESqliteAffinity::mc_Text;
+
+		if (Type.f_IsEmpty() || Type.f_Find("blob") >= 0 || Type == "any")
+			return ESqliteAffinity::mc_Blob;
+
+		if (Type.f_Find("real") >= 0 || Type.f_Find("floa") >= 0 || Type.f_Find("doub") >= 0)
+			return ESqliteAffinity::mc_Real;
+
+		return ESqliteAffinity::mc_Numeric;
+	}
+
+	// Copying a value into a column converts it to the column's affinity. Values stored under the same affinity, or under NUMERIC for an INTEGER column, which converts
+	// alike, keep their values, and a column without affinity keeps every value.
+	bool fg_SqliteAffinityKeepsValues(ESqliteAffinity _Live, ESqliteAffinity _Declared)
+	{
+		return _Declared == _Live || _Declared == ESqliteAffinity::mc_Blob || (_Live == ESqliteAffinity::mc_Numeric && _Declared == ESqliteAffinity::mc_Integer);
+	}
+
 	// Adopting a live table would drop constraints absent from the declaration. Compare them with SQLite's reported definitions from a temporary table.
 	// Standalone indexes survive unless a declaration replaces them by name.
 	auto fg_SqliteCheckNoUndeclaredConstraints(CSQLiteDatabaseHandle &_Database, CSqlTableDescription const &_Table) -> NConcurrency::TCWrapped<NException::CExceptionPointer>
 	{
 		using namespace NStr;
 
+		{
+			NContainer::TCVector<CSqlValue> TableValues;
+			TableValues.f_InsertLast(_Table.f_Name());
+			auto LiveColumns = co_await _Database.f_SelectRaw(NStr::CStr("SELECT name, type, hidden FROM pragma_table_xinfo(?1, 'main') WHERE hidden <> 1"), TableValues);
+			for (auto const &Row : LiveColumns.m_Rows)
+			{
+				NStr::CStr const &ColumnName = Row.m_Values[0].f_GetAsType<NStr::CStr>();
+				NStr::CStr const &LiveType = Row.m_Values[1].f_GetAsType<NStr::CStr>();
+				bool bLiveStored = Row.m_Values[2].f_GetAsType<int64>() == 0;
+				for (auto const &Column : _Table.m_Columns)
+				{
+					if (!NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase(Column.f_Name(), ColumnName))
+						continue;
+
+					// The rebuild computes a generated column instead of copying it, so it would replace the values of a column the live table stores.
+					if (fg_SqliteColumnIsGenerated(Column))
+					{
+						if (!bLiveStored)
+							continue;
+
+						co_return DMibErrorDatabaseInstance
+							(
+								"SQLite table '{}' stores column '{}' that the schema declares as generated; adopting the table would replace its values"_f << _Table.f_Name() << ColumnName
+							)
+						;
+					}
+
+					NException::CExceptionPointer pTypeException;
+					NStr::CStr DeclaredType = fg_SqliteColumnType(Column.m_Type, pTypeException);
+					if (pTypeException)
+						co_return fg_Move(pTypeException);
+
+					if (!fg_SqliteAffinityKeepsValues(fg_SqliteTypeAffinity(LiveType), fg_SqliteTypeAffinity(DeclaredType)))
+					{
+						co_return DMibErrorDatabaseInstance
+							(
+								"SQLite table '{}' has column '{}' of type '{}' that the schema declares as {}; adopting the table would convert its values"_f
+								<< _Table.f_Name()
+								<< ColumnName
+								<< LiveType
+								<< DeclaredType
+							)
+						;
+					}
+				}
+			}
+		}
+
 		auto Live = co_await fg_SqliteConstraintShape(_Database, _Table.f_Name(), NStr::CStr("main"));
 
+		// A temporary table with the live name would shadow the live table for unqualified names in this connection. Declared expressions that qualify columns
+		// with their table name fail here with an error, so declarations write them unqualified.
 		NStr::CStr ScratchName = "__mib_adopt_check_" + _Table.f_Name();
 		CSqlTableDescription ScratchTable = _Table;
 		ScratchTable.m_pName = &ScratchName;
@@ -2128,6 +2466,26 @@ namespace NMib::NSQL::NPrivate
 				fg_SqliteAppendQuotedIdentifier(Appender, ScratchName);
 			}
 			co_await _Database.f_Execute(DropScratchSql);
+		}
+
+		// The rebuild computes generated columns with the declared expressions, so a different expression would replace every value of the column.
+		for (auto const &LiveGenerated : Live.m_GeneratedExpressions)
+		{
+			for (auto const &DeclaredGenerated : Declared.m_GeneratedExpressions)
+			{
+				if (DeclaredGenerated.m_Column != LiveGenerated.m_Column || DeclaredGenerated.m_Expression.m_Expression == LiveGenerated.m_Expression.m_Expression)
+					continue;
+
+				co_return DMibErrorDatabaseInstance
+					(
+						"SQLite table '{}' generates column '{}' as ({}) but the schema declares ({}); adopting the table would replace its values"_f
+						<< _Table.f_Name()
+						<< LiveGenerated.m_Column
+						<< LiveGenerated.m_Expression.m_Sql
+						<< DeclaredGenerated.m_Expression.m_Sql
+					)
+				;
+			}
 		}
 
 		auto fUndeclared = [&](NStr::CStr const &_Constraint) -> NException::CExceptionPointer
@@ -2220,6 +2578,16 @@ namespace NMib::NSQL::NPrivate
 					;
 				}
 			}
+		}
+
+		// The rebuild gives a column its declared collation, which changes its comparisons and the collation of the indexes that keep the live definition.
+		// As for keys, the declaration can replace BINARY with any collation.
+		for (auto const &Column : _Table.m_Columns)
+		{
+			NStr::CStr ColumnName = fg_SqliteLowerAscii(Column.f_Name());
+			NStr::CStr LiveCollation = fg_SqliteColumnCollation(Live.m_ColumnCollations, ColumnName);
+			if (LiveCollation != "BINARY" && LiveCollation != fg_SqliteColumnCollation(Declared.m_ColumnCollations, ColumnName))
+				co_return fUndeclared("COLLATE {} on column '{}'"_f << LiveCollation << Column.f_Name());
 		}
 
 		NContainer::TCVector<bool> DeclaredCheckUsed;
@@ -2344,6 +2712,8 @@ namespace NMib::NSQL::NPrivate
 			NContainer::TCVector<CSqlColumnDescription const *> NewColumns;
 			for (auto const &Column : Table.m_Columns)
 			{
+				// A column that an earlier version left out keeps its definition and values, so a version that declares it again with another
+				// definition needs a migration that drops or rebuilds it.
 				if (co_await _Database.f_HasColumn(Table.f_Name(), Column.f_Name()))
 					continue;
 
@@ -2372,7 +2742,7 @@ namespace NMib::NSQL::NPrivate
 						co_return fg_Move(pException);
 				}
 
-				co_await fg_SqliteRebuildTable(_Database, Table, _pPreviousSchema ? fg_SqliteFindTable(*_pPreviousSchema, Table.f_Name()) : nullptr);
+				co_await fg_SqliteRebuildTable(_Database, Table, _pPreviousSchema ? fg_SqliteFindTable(*_pPreviousSchema, Table.f_Name()) : nullptr, nullptr);
 			}
 			else
 			{
@@ -2478,6 +2848,9 @@ namespace NMib::NSQL
 		return {};
 	}
 
+	// The plan lists the statements of a migration for review and is not runnable as it is. The statements that record versions have unbound
+	// parameters, and the plan has no transaction and leaves foreign key enforcement as it is, which a table rebuild needs turned off so that
+	// dropping the scratch table does not delete or retarget child rows. f_ApplySchema applies migrations with those safeguards.
 	NConcurrency::TCWrapped<CSqlSchemaMigrationPlan> fg_SqlitePlanSchemaMigration(ICSqlSchemaVersions const &_SchemaVersions, NStr::CStr const *_pCurrentVersionID)
 	{
 		using namespace NStr;

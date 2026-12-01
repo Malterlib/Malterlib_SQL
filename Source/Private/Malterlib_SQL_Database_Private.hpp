@@ -1689,6 +1689,7 @@ namespace NMib::NSQL::NPrivate
 	template <auto &t_PreparedSelect>
 	constexpr auto gc_SqlPreparedSelectWithLimit = t_PreparedSelect.f_WithLimit();
 
+	// Projections take a prepared select of one table. A compound select has no table to project, so projecting one fails to compile.
 	template <auto &tf_PreparedSelect, typename tf_CProjectionRow, auto ...tfp_pMembers>
 	constexpr CSqlQueryID fg_SqlPreparedProjectedSelectQueryID()
 	{
@@ -2234,6 +2235,8 @@ namespace NMib::NSQL::NPrivate
 		_Description.m_Joins.f_InsertLast(fg_Move(Join));
 	}
 
+	// A chained join predicate's left member resolves by row type to the nearest earlier table, so a chain can follow a hierarchy through repeated tables.
+	// A join on an earlier table of the same row type, or on a member that only an earlier table maps, must come before the later table in the chain.
 	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable, typename ...tp_CTables>
 	struct TCSqlJoinLeftTableIndex;
 
@@ -3048,6 +3051,8 @@ namespace NMib::NSQL::NPrivate
 		return Operation;
 	}
 
+	// Binds one value to every column in declaration order. Whether a column is generated is not part of the table type, so tables with
+	// generated columns insert through a whole row or a prepared insert, which omit them.
 	template <typename tf_CTable, typename ...tfp_CValues>
 	CSqlInsertOperation fg_SqlInsertOperation(tf_CTable const &_Table, tfp_CValues && ...p_Values)
 		requires (fg_SqlTableInsertValuesMatch<tf_CTable, tfp_CValues...>())
@@ -3127,12 +3132,14 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedInsert, typename tf_CActor>
-	auto fg_SqlInsertReturning(NConcurrency::TCActor<tf_CActor> _Actor, CSqlInsertOperation _Operation) -> NConcurrency::TCFuture<typename TCSqlMemberPointerTraits<tf_pMember>::CMember>
+	auto fg_SqlInsertReturning(NConcurrency::TCActor<tf_CActor> _Actor, NConcurrency::TCWrapped<CSqlInsertOperation> _Operation)
+		-> NConcurrency::TCFuture<typename TCSqlMemberPointerTraits<tf_pMember>::CMember>
 	{
 		// TCSqlTypeTraits::fs_FromSqlStorage can throw when converting a mapped member.
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
-		CSqlValue Value = co_await _Actor(&tf_CActor::f_InsertReturning, fg_Move(_Operation));
+		CSqlInsertOperation Operation = co_await fg_Move(_Operation);
+		CSqlValue Value = co_await _Actor(&tf_CActor::f_InsertReturning, fg_Move(Operation));
 
 		// The database checks the storage range before committing a standalone insert, but mapped-type conversion happens afterward.
 		// Use an explicit transaction when a conversion failure must undo the insert.
@@ -3296,13 +3303,14 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedMutation, typename tf_CActor, typename tf_COperation, typename tf_FFunction>
-	auto fg_SqlMutationReturning(NConcurrency::TCActor<tf_CActor> _Actor, tf_FFunction _fFunction, tf_COperation _Operation)
+	auto fg_SqlMutationReturning(NConcurrency::TCActor<tf_CActor> _Actor, tf_FFunction _fFunction, NConcurrency::TCWrapped<tf_COperation> _Operation)
 		-> NConcurrency::TCFuture<typename TCSqlMemberPointerTraits<tf_pMember>::CMember>
 	{
 		// TCSqlTypeTraits::fs_FromSqlStorage can throw when converting a mapped member.
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
-		CSqlValue Value = co_await _Actor(_fFunction, fg_Move(_Operation));
+		tf_COperation Operation = co_await fg_Move(_Operation);
+		CSqlValue Value = co_await _Actor(_fFunction, fg_Move(Operation));
 
 		// Mapped-type conversion runs after a standalone mutation commits.
 		co_return fg_SqlReturningMemberValue<tf_pMember>(fg_Move(Value), tf_PreparedMutation.m_Table);
@@ -3458,6 +3466,32 @@ namespace NMib::NSQL::NPrivate
 		}
 		else
 			return fg_SqlProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(CSqlSelectSettings{}, fg_Forward<tfp_CParams>(p_Params)...);
+	}
+
+	// TCSqlTypeTraits::fs_ToSqlStorage and the parameter range checks throw while an operation is built. A typed call returns that error through its
+	// future because its caller can be a coroutine without a capture scope.
+	template <typename tf_FBuild>
+	auto fg_SqlBuildOperation(tf_FBuild &&_fBuild) -> NConcurrency::TCWrapped<decltype(_fBuild())>
+	{
+		try
+		{
+			return _fBuild();
+		}
+		catch (...)
+		{
+			return NException::fg_CurrentException();
+		}
+	}
+
+	template <typename tf_CActor, typename tf_CActorClass, typename tf_CReturn, typename tf_COperation, typename tf_FBuild>
+	auto fg_SqlCallWithOperation(tf_CActor &_Actor, NConcurrency::TCFuture<tf_CReturn>(tf_CActorClass:: *_fFunction)(tf_COperation _Operation), tf_FBuild &&_fBuild)
+		-> NConcurrency::TCFuture<tf_CReturn>
+	{
+		auto Operation = fg_SqlBuildOperation(fg_Forward<tf_FBuild>(_fBuild));
+		if (!Operation)
+			return fg_Move(Operation).f_GetException();
+
+		return _Actor(_fFunction, fg_Move(*Operation));
 	}
 
 	// A non-coroutine callback can throw before returning a future. Capture that error so the scope can still roll back.

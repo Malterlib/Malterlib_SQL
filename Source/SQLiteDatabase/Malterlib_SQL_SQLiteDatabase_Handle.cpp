@@ -160,6 +160,16 @@ namespace NMib::NSQL::NPrivate
 		return *this;
 	}
 
+	// Setting PRAGMA case_sensitive_like, to either value, replaces the built-in LIKE with a function that is not deterministic for the rest of the connection.
+	// SQLite then refuses partial indexes, index expressions and generated columns that use LIKE when the schema reloads, as the cleanup after raw SQL does.
+	static int fsg_SqliteAuthorize(void *_pContext, int _Action, ch8 const *_pArgument0, ch8 const *_pArgument1, ch8 const *_pDatabase, ch8 const *_pTrigger)
+	{
+		if (_Action == SQLITE_PRAGMA && _pArgument0 && _pArgument1 && sqlite3_stricmp(_pArgument0, "case_sensitive_like") == 0)
+			return SQLITE_DENY;
+
+		return SQLITE_OK;
+	}
+
 	CSQLiteDatabaseHandle::~CSQLiteDatabaseHandle()
 	{
 		fp_Close();
@@ -182,6 +192,7 @@ namespace NMib::NSQL::NPrivate
 		// SQLite can read an unknown double-quoted identifier as a string literal, hiding a schema mismatch.
 		sqlite3_db_config(mp_pDatabase, SQLITE_DBCONFIG_DQS_DML, 0, nullptr);
 		sqlite3_db_config(mp_pDatabase, SQLITE_DBCONFIG_DQS_DDL, 0, nullptr);
+		sqlite3_set_authorizer(mp_pDatabase, fsg_SqliteAuthorize, nullptr);
 
 		co_await f_Execute("PRAGMA foreign_keys=ON");
 
@@ -627,7 +638,7 @@ namespace NMib::NSQL::NPrivate
 
 		fExecute(NStr::CStr("PRAGMA foreign_keys=ON"));
 		fExecute(NStr::CStr("PRAGMA count_changes=OFF"));
-		fExecute(NStr::CStr("PRAGMA case_sensitive_like=OFF"));
+		// The authorizer refuses PRAGMA case_sensitive_like, so LIKE stays the built-in.
 		fExecute(NStr::CStr("PRAGMA recursive_triggers=OFF"));
 		fExecute(NStr::CStr("PRAGMA reverse_unordered_selects=OFF"));
 		fExecute(NStr::CStr("PRAGMA defer_foreign_keys=OFF"));
@@ -947,6 +958,10 @@ namespace NMib::NSQL::NPrivate
 		return f_Prepare(_Sql, _Values);
 	}
 
+	/// SQLite can classify a statement that writes through nested SQL, such as PRAGMA optimize when it runs ANALYZE, as read-only, so raw
+	/// queries can route it to a query_only reader that rejects the write. Run such statements with f_ExecuteRaw, which always uses the writer.
+	/// SQLite also classifies ATTACH as read-only, and ATTACH creates a database file that is missing, so raw SQL in a read transaction attaches only
+	/// existing databases.
 	bool CSQLiteDatabaseHandle::f_RawStatementIsReadOnly(CSqliteStatement const &_Statement) const
 	{
 		return sqlite3_stmt_readonly(_Statement.m_pStatement) != 0;
@@ -1216,7 +1231,8 @@ namespace NMib::NSQL::NPrivate
 			}
 		;
 
-		// sqlite3_complete accepts empty statements, which sqlite3_prepare_v2 skips before the first real statement.
+		// sqlite3_complete accepts empty statements, which sqlite3_prepare_v2 skips before the first real statement. A UTF-8 byte order mark starts a
+		// statement here, so SQL with one before an empty statement is refused; the decoding of text files removes byte order marks.
 		bool bStatementStarted = false;
 		while (iChar < Length)
 		{
@@ -1551,6 +1567,7 @@ namespace NMib::NSQL::NPrivate
 				return fp32(Value);
 			}
 		case ESqlValueType::mc_Float64: return fp64(sqlite3_column_double(&_Statement, _iColumn));
+		// Text and blob fields read any storage class with SQLite's conversions. Only raw SQL stores another class in a column declared as text or blob.
 		case ESqlValueType::mc_Text:
 			{
 				auto const *pText = sqlite3_column_text(&_Statement, _iColumn);

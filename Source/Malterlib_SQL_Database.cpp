@@ -256,6 +256,7 @@ namespace NMib::NSQL
 	{
 	}
 
+	// Committing while a transaction scope is open fails, since the scope can still roll back its work. PostgreSQL then rolls back the transaction.
 	NConcurrency::TCFuture<void> CSqlTransaction::f_Commit()
 	{
 		return mp_Transaction(&ICSqlTransactionActor::f_CommitTransaction);
@@ -266,16 +267,22 @@ namespace NMib::NSQL
 		return mp_Transaction(&ICSqlTransactionActor::f_RollbackTransaction);
 	}
 
+	/// The transaction tracks the savepoints it creates, including those of f_WithTransaction scopes, so they end only through f_ReleaseSavepoint and
+	/// f_RollbackToSavepoint. Raw SQL that releases or rolls back to one of them leaves an enclosed scope running without its savepoint.
 	NConcurrency::TCFuture<NStr::CStr> CSqlTransaction::f_CreateSavepoint()
 	{
 		return mp_Transaction(&ICSqlTransactionActor::f_CreateSavepoint);
 	}
 
+	/// Releasing a savepoint that encloses a running f_WithTransaction scope fails and leaves the savepoint and the scope open, since the scope could
+	/// then no longer roll back its work.
 	NConcurrency::TCFuture<void> CSqlTransaction::f_ReleaseSavepoint(NStr::CStr _Name)
 	{
 		return mp_Transaction(&ICSqlTransactionActor::f_ReleaseSavepoint, fg_Move(_Name));
 	}
 
+	/// Rolling back to a savepoint that encloses a running f_WithTransaction scope discards the scope's work and ends its savepoint, and the scope fails
+	/// when it ends. Until then the transaction refuses statements, new savepoints and the commit.
 	NConcurrency::TCFuture<void> CSqlTransaction::f_RollbackToSavepoint(NStr::CStr _Name)
 	{
 		return mp_Transaction(&ICSqlTransactionActor::f_RollbackToSavepoint, fg_Move(_Name));
@@ -361,6 +368,8 @@ namespace NMib::NSQL
 		return f_QueryRawStream(fg_SqlRaw(fg_Move(_Sql), fg_Move(_Parameters)));
 	}
 
+	/// The transaction holds its connection until it is committed, rolled back or destroyed, also after raw SQL that ends it on the server, such as
+	/// INSERT OR ROLLBACK. A write through the database client waits for that connection while the transaction is held.
 	NConcurrency::TCFuture<umint> CSqlTransaction::f_ExecuteRaw(CSqlRawOperation _Operation)
 	{
 		return mp_Transaction(&ICSqlTransactionActor::f_ExecuteRaw, fg_Move(_Operation));
@@ -403,27 +412,94 @@ namespace NMib::NSQL
 		return umint(-1);
 	}
 
-	// Ending an outer savepoint also ends its inner savepoints, which would prevent their scopes from rolling back.
-	NException::CExceptionPointer NPrivate::CSqlSavepointStack::f_CheckScopeEnd(NStr::CStr const &_Name) const
+	bool NPrivate::CSqlSavepointStack::fp_EnclosesScope(NStr::CStr const &_Name) const
 	{
 		umint iSavepoint = fp_Find(_Name);
 		if (iSavepoint == umint(-1))
-			return DMibErrorSqlInstance("Cannot end SQL transaction scope: an enclosing scope or savepoint has already ended its savepoint", fg_SqlErrorData(ESqlErrorCategory::mc_Generic));
+			return false;
 
 		for (umint iLater = iSavepoint + 1; iLater < mp_Savepoints.f_GetLen(); ++iLater)
 		{
 			if (mp_Savepoints[iLater].m_Kind == EKind::mc_Scope)
+				return true;
+		}
+
+		return false;
+	}
+
+	// Called with the transaction sequence held, before the savepoint SQL. A scope whose savepoint an enclosing savepoint ended stops blocking the transaction here.
+	NException::CExceptionPointer NPrivate::CSqlSavepointStack::f_StartScopeEnd(NStr::CStr const &_Name)
+	{
+		umint iSavepoint = fp_Find(_Name);
+		if (iSavepoint == umint(-1))
+		{
+			for (umint iEnded = 0; iEnded < mp_EndedOpenScopes.f_GetLen(); ++iEnded)
 			{
-				return DMibErrorSqlInstance
-					(
-						"Cannot end SQL transaction scope while a scope it encloses is still open; scopes of one transaction must nest, not overlap"
-						, fg_SqlErrorData(ESqlErrorCategory::mc_Generic)
-					)
-				;
+				if (mp_EndedOpenScopes[iEnded] == _Name)
+				{
+					mp_EndedOpenScopes.f_Remove(iEnded);
+					break;
+				}
 			}
+
+			return DMibErrorSqlInstance("Cannot end SQL transaction scope: an enclosing scope or savepoint has already ended its savepoint", fg_SqlErrorData(ESqlErrorCategory::mc_Generic));
 		}
 
 		return {};
+	}
+
+	// Releasing an outer savepoint also ends its inner savepoints, which would prevent their scopes from rolling back, so such a scope fails and rolls back
+	// instead. Rolling back to an outer savepoint discards the work of its inner scopes, which can belong to a scope whose coroutine was abandoned.
+	NException::CExceptionPointer NPrivate::CSqlSavepointStack::f_CheckReleaseEndsNoOpenScope(NStr::CStr const &_Name) const
+	{
+		if (!fp_EnclosesScope(_Name))
+			return {};
+
+		return DMibErrorSqlInstance
+			(
+				"Cannot release SQL transaction scope while a scope it encloses is still open; scopes of one transaction must nest, not overlap"
+				, fg_SqlErrorData(ESqlErrorCategory::mc_Generic)
+			)
+		;
+	}
+
+	// Releasing a savepoint also releases the savepoints of the scopes it encloses, so a scope that then fails could not roll back its work and a
+	// commit would keep it. The release is refused instead, before any SQL runs, so the savepoint and the scopes stay open.
+	NException::CExceptionPointer NPrivate::CSqlSavepointStack::f_CheckSavepointReleaseEndsNoOpenScope(NStr::CStr const &_Name) const
+	{
+		if (!fp_EnclosesScope(_Name))
+			return {};
+
+		return DMibErrorSqlInstance("Cannot release SQL savepoint while a transaction scope it encloses is still running", fg_SqlErrorData(ESqlErrorCategory::mc_Generic));
+	}
+
+	// A scope that keeps running after an enclosing savepoint ended its savepoint would run its statements outside any savepoint, and a commit would keep
+	// them although the scope fails. Statements, new savepoints and the commit are refused until every such scope has ended.
+	NException::CExceptionPointer NPrivate::CSqlSavepointStack::f_CheckNoEndedOpenScope() const
+	{
+		if (mp_EndedOpenScopes.f_IsEmpty())
+			return {};
+
+		return DMibErrorSqlInstance
+			(
+				"Cannot use SQL transaction while a transaction scope whose savepoint an enclosing scope or savepoint ended is still running"
+				, fg_SqlErrorData(ESqlErrorCategory::mc_Generic)
+			)
+		;
+	}
+
+	bool NPrivate::CSqlSavepointStack::f_HasOpenScope() const
+	{
+		if (!mp_EndedOpenScopes.f_IsEmpty())
+			return true;
+
+		for (auto const &Savepoint : mp_Savepoints)
+		{
+			if (Savepoint.m_Kind == EKind::mc_Scope)
+				return true;
+		}
+
+		return false;
 	}
 
 	void NPrivate::CSqlSavepointStack::f_Created(NStr::CStr const &_Name, EKind _Kind)
@@ -431,18 +507,32 @@ namespace NMib::NSQL
 		mp_Savepoints.f_InsertLast(CSavepoint{.m_Name = _Name, .m_Kind = _Kind});
 	}
 
+	void NPrivate::CSqlSavepointStack::fp_EndSavepointsFrom(umint _iSavepoint)
+	{
+		for (umint iEnded = _iSavepoint; iEnded < mp_Savepoints.f_GetLen(); ++iEnded)
+		{
+			if (mp_Savepoints[iEnded].m_Kind == EKind::mc_Scope)
+				mp_EndedOpenScopes.f_InsertLast(fg_Move(mp_Savepoints[iEnded].m_Name));
+		}
+
+		mp_Savepoints.f_SetLen(_iSavepoint);
+	}
+
 	void NPrivate::CSqlSavepointStack::f_Released(NStr::CStr const &_Name)
 	{
 		umint iSavepoint = fp_Find(_Name);
-		if (iSavepoint != umint(-1))
-			mp_Savepoints.f_SetLen(iSavepoint);
+		if (iSavepoint == umint(-1))
+			return;
+
+		fp_EndSavepointsFrom(iSavepoint + 1);
+		mp_Savepoints.f_SetLen(iSavepoint);
 	}
 
 	void NPrivate::CSqlSavepointStack::f_RolledBackTo(NStr::CStr const &_Name)
 	{
 		umint iSavepoint = fp_Find(_Name);
 		if (iSavepoint != umint(-1))
-			mp_Savepoints.f_SetLen(iSavepoint + 1);
+			fp_EndSavepointsFrom(iSavepoint + 1);
 	}
 
 	// Clamping to INT64_MAX preserves the result because neither backend can return more rows.

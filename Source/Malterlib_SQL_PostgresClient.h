@@ -304,8 +304,8 @@ namespace NMib::NSQL
 		};
 
 		NConcurrency::TCFuture<void> fp_Destroy() override;
-		NConcurrency::TCFuture<void> fp_OnSocketData(NContainer::CSharedByteVector _Data);
-		NConcurrency::TCFuture<void> fp_OnSocketClose();
+		NConcurrency::TCFuture<void> fp_OnSocketData(uint64 _iConnection, NContainer::CSharedByteVector _Data);
+		NConcurrency::TCFuture<void> fp_OnSocketClose(uint64 _iConnection);
 		NConcurrency::TCFuture<void> fp_CloseSocket();
 		NException::CExceptionPointer fp_UnexpectedBackendMessage(uint8 _Type);
 		void fp_CloseAfterProtocolViolation(NStr::CStr const &_Reason);
@@ -319,7 +319,7 @@ namespace NMib::NSQL
 		NConcurrency::TCFuture<CBulkResponse> fp_DecodeBulkResponse(CBackendMessageRef _Ref);
 		NConcurrency::TCFuture<CBulkResponse> fp_ReadBulkResponse();
 		NConcurrency::TCFuture<NStorage::TCOptional<CBulkResponse>> fp_TryReadBulkResponse();
-		NConcurrency::TCFuture<void> fp_DescribePreparedParameterTypes(NStr::CStr _Name);
+		NConcurrency::TCFuture<NContainer::TCVector<uint32>> fp_DescribePreparedParameterTypes(NStr::CStr _Name);
 		NConcurrency::TCFuture<CPostgresQueryResult> fp_ExecuteWithParameters(NStr::CStr _Sql, NContainer::TCVector<CPostgresValue> _Parameters, bool _bDecodeRows);
 
 		NStorage::TCUniquePointer<CInternal> mp_pInternal;
