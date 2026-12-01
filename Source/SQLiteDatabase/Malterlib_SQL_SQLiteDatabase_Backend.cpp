@@ -128,12 +128,8 @@ namespace NMib::NSQL::NPrivate
 				co_return DMibErrorDatabaseInstance("SQLite database is not open");
 
 			NConcurrency::TCPromiseFuturePair<void> Waiter;
-			mp_ReadPool.m_Waiters.f_InsertLast(CSQLiteDatabasePoolWaiter{.m_Promise = fg_Move(Waiter.m_Promise)});
+			mp_OpenWaiters.f_InsertLast(fg_Move(Waiter.m_Promise));
 			co_await fg_Move(Waiter.m_Future);
-
-			// The wakeup did not reserve the freed connection. The next checkout waiter can take it.
-			if (!mp_ReadPool.m_FreeEntries.f_IsEmpty())
-				fg_SqliteWakePoolWaiter(mp_ReadPool, mp_WritePool);
 		}
 
 		co_return {};
@@ -183,6 +179,10 @@ namespace NMib::NSQL::NPrivate
 	{
 		auto pDestroyedException = DMibErrorDatabaseInstance("SQLite database backend destroyed while waiting for connection").f_ExceptionPointer();
 		NContainer::TCVector<NStorage::TCSharedPointer<CSQLiteDatabaseHandle>> Databases;
+		for (auto &Promise : mp_OpenWaiters)
+			Promise.f_SetException(pDestroyedException);
+		mp_OpenWaiters.f_Clear();
+
 		for (CSQLiteDatabasePool *pPool : {&mp_WritePool, &mp_ReadPool})
 		{
 			for (auto &Waiter : pPool->m_Waiters)
@@ -459,11 +459,17 @@ namespace NMib::NSQL::NPrivate
 			.f_Wrap()
 		;
 
-		// Only readers waiting exclusively on the read pool receive the open error.
+		auto OpenWaiters = fg_Move(mp_OpenWaiters);
+		mp_OpenWaiters.f_Clear();
+
+		// Only read transactions and readers waiting exclusively on the read pool receive the open error.
 		// Releasing the closed writer wakes the other waiters, whose checkouts can then report that the database is closed.
 		if (!ReadDatabases)
 		{
 			auto pException = ReadDatabases.f_GetException();
+			for (auto &Promise : OpenWaiters)
+				Promise.f_SetException(pException);
+
 			for (auto iWaiter = mp_ReadPool.m_Waiters.f_GetIterator(); iWaiter;)
 			{
 				auto &Waiter = *iWaiter;
@@ -487,6 +493,9 @@ namespace NMib::NSQL::NPrivate
 			fp_ReleaseEntry(ESQLiteDatabasePool::mc_Read, &ReadEntry);
 		}
 
+		for (auto &Promise : OpenWaiters)
+			Promise.f_SetResult();
+
 		co_return {};
 	}
 
@@ -505,8 +514,6 @@ namespace NMib::NSQL::NPrivate
 
 					if (auto pException = fg_SqliteValidateSchemaVersions(SchemaVersions))
 						co_return fg_Move(pException);
-
-					co_await pWriteDatabase->f_Execute(fg_SqliteCreateSchemaVersionTableSql());
 
 					enum class ESchemaTransactionState
 					{
@@ -568,6 +575,7 @@ namespace NMib::NSQL::NPrivate
 					co_await pWriteDatabase->f_Execute("BEGIN IMMEDIATE TRANSACTION");
 					TransactionState = ESchemaTransactionState::mc_Rollback;
 
+					co_await pWriteDatabase->f_Execute(fg_SqliteCreateSchemaVersionTableSql());
 					co_await pWriteDatabase->f_ValidateAppliedSchemaVersions(SchemaVersions);
 
 					NStr::CStr CurrentSchemaVersionID;

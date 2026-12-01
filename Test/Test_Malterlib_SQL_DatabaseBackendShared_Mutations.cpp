@@ -104,10 +104,10 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 				auto MultiUpdateResult = co_await _Database.template f_UpdateReturning<&CFullMutationRow::m_Label, gc_UpdateAllFullMutationLabels>(NStr::CStr("returning-multi-updated"))
 					.f_Wrap()
 				;
-				DMibExpect(bool(MultiUpdateResult), ==, false);
+				fg_TestExpectSqlError(MultiUpdateResult, "update returning with several matching rows", ESqlErrorCategory::mc_TooManyRows);
 
 				auto MultiDeleteResult = co_await _Database.template f_DeleteReturning<&CFullMutationRow::m_Label, gc_DeleteAllFullMutationRows>().f_Wrap();
-				DMibExpect(bool(MultiDeleteResult), ==, false);
+				fg_TestExpectSqlError(MultiDeleteResult, "delete returning with several matching rows", ESqlErrorCategory::mc_TooManyRows);
 
 				CSqlRawResult Labels = co_await _Database.f_QueryRaw(NStr::CStr("SELECT label FROM full_mutation_rows ORDER BY label"));
 				DMibAssert(Labels.m_Rows.f_GetLen(), ==, umint(2));

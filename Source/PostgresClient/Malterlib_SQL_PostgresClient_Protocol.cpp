@@ -21,6 +21,9 @@ namespace NMib::NSQL
 			Category = ESqlErrorCategory::mc_ForeignKeyViolation;
 		else if (_Error.m_Code.f_StartsWith("23"))
 			Category = ESqlErrorCategory::mc_ConstraintViolation;
+		// A cardinality violation is how a single-row RETURNING mutation that matches several rows fails.
+		else if (_Error.m_Code == "21000")
+			Category = ESqlErrorCategory::mc_TooManyRows;
 		else if (_Error.m_Code == "40P01")
 		{
 			Category = ESqlErrorCategory::mc_Deadlock;
@@ -371,6 +374,7 @@ namespace NMib::NSQL
 		}
 
 		// Framework times and spans can exceed PostgreSQL's 64-bit microsecond and 32-bit day ranges.
+		// The margin leaves room for the fraction, so values within two seconds of the limit are refused although PostgreSQL accepts them.
 		bool fg_PostgresSecondsFitMicroseconds(int64 _Seconds)
 		{
 			constexpr int64 c_MaxSeconds = TCLimitsInt<int64>::mc_Max / 1000000 - 1;
@@ -805,13 +809,21 @@ namespace NMib::NSQL
 			return NCryptography::CUniversallyUniqueIdentifier(TimeLow, TimeMid, TimeHiAndVersion, uint16(ClockSequenceHiAndReserved << 8 | ClockSequenceLow), Node);
 		}
 
+		// JSONB stores numbers as numeric and prints them without an exponent, so a large float comes back as an integer
+		// outside int64, which is read as the nearest float. The ORM writes integers as int64, so integers that fit in
+		// uint64 are read as floats too, not as int64 bits.
+		struct CPostgresJsonParseContext : public NEncoding::NJson::CParseContext
+		{
+			static constexpr bool mc_bOutOfRangeIntegersAsFloat = true;
+		};
+
 		// Returning the parse error lets the row loop drain the response through ReadyForQuery.
 		template <typename tf_CJson>
 		NConcurrency::TCWrapped<tf_CJson> fg_PostgresParseJson(NStr::CStr const &_String)
 		{
 			try
 			{
-				return tf_CJson::fs_FromString(_String);
+				return tf_CJson::template fs_FromString<CPostgresJsonParseContext>(_String);
 			}
 			catch (NException::CException const &_Exception)
 			{
@@ -1197,6 +1209,10 @@ namespace NMib::NSQL
 	auto fg_PostgresWriteParse(CPostgresWriteStream &_Stream, NStr::CStr const &_StatementName, NStr::CStr const &_Sql, NContainer::TCVector<uint32> const &_ParameterTypeOIDs)
 		-> NConcurrency::TCWrapped<void>
 	{
+		// The wire format stores the parameter type count in 16 bits.
+		if (_ParameterTypeOIDs.f_GetLen() > TCLimitsInt<uint16>::mc_Max)
+			return DMibErrorDatabaseInstance("PostgreSQL statements can have at most 65535 parameters");
+
 		NStream::CFilePos LengthPosition = fg_PostgresBeginFrontendMessage(_Stream, 'P');
 		fg_PostgresWriteCString(_Stream, _StatementName);
 		fg_PostgresWriteCString(_Stream, _Sql);

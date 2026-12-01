@@ -1744,6 +1744,12 @@ namespace NMib::NSQL
 
 			if (_Column.m_Options.m_pDefaultSql != c_pEmptyStr)
 				return "SQL autoincrement column cannot have a default expression";
+
+			for (umint iOption = 0; iOption < _Column.m_Options.m_nNonPortableOptions; ++iOption)
+			{
+				if (_Column.m_Options.m_NonPortableOptions[iOption].m_pDefaultSql != c_pEmptyStr)
+					return "SQL autoincrement column cannot have a default expression";
+			}
 		}
 
 		return nullptr;

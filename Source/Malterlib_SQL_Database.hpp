@@ -1025,21 +1025,48 @@ namespace NMib::NSQL
 	template <typename tf_CTable>
 	NConcurrency::TCFuture<void> CSqlDatabaseClient::f_Insert(tf_CTable const &_Table, typename tf_CTable::CRow &&_Row)
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Insert, NPrivate::fg_SqlInsertOperation(_Table, fg_Move(_Row)));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Insert
+				, [&]
+				{
+					return NPrivate::fg_SqlInsertOperation(_Table, fg_Move(_Row));
+				}
+			)
+		;
 	}
 
 	template <typename tf_CTable, typename ...tfp_CValues>
 	NConcurrency::TCFuture<void> CSqlDatabaseClient::f_Insert(tf_CTable const &_Table, tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlTableInsertValuesMatch<tf_CTable, tfp_CValues...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Insert, NPrivate::fg_SqlInsertOperation(_Table, fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Insert
+				, [&]
+				{
+					return NPrivate::fg_SqlInsertOperation(_Table, fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto &tf_PreparedInsert, typename ...tfp_CValues>
 	NConcurrency::TCFuture<void> CSqlDatabaseClient::f_Insert(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedInsertValuesMatch<tf_PreparedInsert, tfp_CValues...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Insert, NPrivate::fg_SqlInsertOperation<tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Insert
+				, [&]
+				{
+					return NPrivate::fg_SqlInsertOperation<tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	namespace NPrivate
@@ -1068,6 +1095,8 @@ namespace NMib::NSQL
 		}
 	}
 
+	// The insert holds a connection while it waits for the batches, so a producer that waits for a query on this client can wait forever on a
+	// database with one connection, such as an in-memory SQLite database. Producers must not depend on queries of the same database.
 	template <auto &tf_PreparedInsert>
 	auto CSqlDatabaseClient::f_InsertMany(NConcurrency::TCAsyncGenerator<NContainer::TCVector<typename NTraits::TCDecay<decltype(tf_PreparedInsert)>::CRow>> _RowBatches)
 		-> NConcurrency::TCFuture<umint>
@@ -1097,7 +1126,13 @@ namespace NMib::NSQL
 		return NPrivate::fg_SqlInsertReturning<tf_pMember, tf_PreparedInsert>
 			(
 				mp_Backend
-				, NPrivate::fg_SqlInsertReturningOperation<tf_pMember, tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlInsertReturningOperation<tf_pMember, tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1106,7 +1141,16 @@ namespace NMib::NSQL
 	NConcurrency::TCFuture<umint> CSqlDatabaseClient::f_Upsert(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedUpsertValuesMatch<tf_PreparedUpsert, tfp_CValues...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Upsert, NPrivate::fg_SqlUpsertOperation<tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Upsert
+				, [&]
+				{
+					return NPrivate::fg_SqlUpsertOperation<tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedUpsert, typename ...tfp_CValues>
@@ -1117,7 +1161,13 @@ namespace NMib::NSQL
 			(
 				mp_Backend
 				, &ICSqlDatabaseBackendActor::f_UpsertReturning
-				, NPrivate::fg_SqlUpsertReturningOperation<tf_pMember, tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlUpsertReturningOperation<tf_pMember, tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1126,7 +1176,16 @@ namespace NMib::NSQL
 	NConcurrency::TCFuture<umint> CSqlDatabaseClient::f_Update(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedUpdateValuesMatch<tf_PreparedUpdate, tfp_CValues...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Update, NPrivate::fg_SqlUpdateOperation<tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Update
+				, [&]
+				{
+					return NPrivate::fg_SqlUpdateOperation<tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedUpdate, typename ...tfp_CValues>
@@ -1137,7 +1196,13 @@ namespace NMib::NSQL
 			(
 				mp_Backend
 				, &ICSqlDatabaseBackendActor::f_UpdateReturning
-				, NPrivate::fg_SqlUpdateReturningOperation<tf_pMember, tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlUpdateReturningOperation<tf_pMember, tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1146,7 +1211,16 @@ namespace NMib::NSQL
 	NConcurrency::TCFuture<umint> CSqlDatabaseClient::f_Delete(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedDeleteValuesMatch<tf_PreparedDelete, tfp_CValues...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Delete, NPrivate::fg_SqlDeleteOperation<tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Delete
+				, [&]
+				{
+					return NPrivate::fg_SqlDeleteOperation<tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedDelete, typename ...tfp_CValues>
@@ -1157,7 +1231,13 @@ namespace NMib::NSQL
 			(
 				mp_Backend
 				, &ICSqlDatabaseBackendActor::f_DeleteReturning
-				, NPrivate::fg_SqlDeleteReturningOperation<tf_pMember, tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlDeleteReturningOperation<tf_pMember, tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1272,7 +1352,13 @@ namespace NMib::NSQL
 		return fsp_SelectRows<ICSqlDatabaseBackendActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Backend
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(fg_Move(_Param), _Settings)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(fg_Move(_Param), _Settings);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1285,7 +1371,13 @@ namespace NMib::NSQL
 		return fsp_SelectRows<ICSqlDatabaseBackendActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Backend
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings, fg_Move(p_Params)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings, fg_Move(p_Params)...);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1298,7 +1390,13 @@ namespace NMib::NSQL
 		return fsp_SelectRows<ICSqlDatabaseBackendActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Backend
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1328,7 +1426,18 @@ namespace NMib::NSQL
 
 		return fsp_QueryJoinedVectorAs<tf_CResult>
 			(
-				fsp_SelectRows<ICSqlDatabaseBackendActor, CRow>(mp_Backend, NPrivate::fg_SqlSelectOperation<tf_PreparedJoin>(CSqlSelectSettings{}), m_nPipelineLength)
+				fsp_SelectRows<ICSqlDatabaseBackendActor, CRow>
+				(
+					mp_Backend
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlSelectOperation<tf_PreparedJoin>(CSqlSelectSettings{});
+						}
+					)
+					, m_nPipelineLength
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1345,7 +1454,13 @@ namespace NMib::NSQL
 				fsp_SelectRows<ICSqlDatabaseBackendActor, CProjectionRow>
 				(
 					mp_Backend
-					, NPrivate::fg_SqlProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(CSqlSelectSettings{}, fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(CSqlSelectSettings{}, fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -1361,7 +1476,18 @@ namespace NMib::NSQL
 
 		return fsp_QueryOptional<CRow>
 			(
-				fsp_SelectRows<ICSqlDatabaseBackendActor, CRow>(mp_Backend, NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...), m_nPipelineLength)
+				fsp_SelectRows<ICSqlDatabaseBackendActor, CRow>
+				(
+					mp_Backend
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...);
+						}
+					)
+					, m_nPipelineLength
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1378,7 +1504,13 @@ namespace NMib::NSQL
 				fsp_SelectRows<ICSqlDatabaseBackendActor, CProjectionRow>
 				(
 					mp_Backend
-					, NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -1394,7 +1526,18 @@ namespace NMib::NSQL
 
 		return fsp_QueryOne<CRow>
 			(
-				fsp_SelectRows<ICSqlDatabaseBackendActor, CRow>(mp_Backend, NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...), m_nPipelineLength)
+				fsp_SelectRows<ICSqlDatabaseBackendActor, CRow>
+				(
+					mp_Backend
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...);
+						}
+					)
+					, m_nPipelineLength
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1411,7 +1554,13 @@ namespace NMib::NSQL
 				fsp_SelectRows<ICSqlDatabaseBackendActor, CProjectionRow>
 				(
 					mp_Backend
-					, NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -1423,21 +1572,40 @@ namespace NMib::NSQL
 	auto CSqlDatabaseClient::f_Count(tfp_CParams ...p_Params) -> NConcurrency::TCFuture<umint>
 		requires (NPrivate::fg_SqlPreparedSelectParametersMatch<tf_PreparedSelect, tfp_CParams...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Count, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Count
+				, [&]
+				{
+					return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...);
+				}
+			)
+		;
 	}
 
 	template <auto &tf_PreparedSelect, typename ...tfp_CParams>
 	auto CSqlDatabaseClient::f_Exists(tfp_CParams ...p_Params) -> NConcurrency::TCFuture<bool>
 		requires (NPrivate::fg_SqlPreparedSelectParametersMatch<tf_PreparedSelect, tfp_CParams...>())
 	{
-		return mp_Backend(&ICSqlDatabaseBackendActor::f_Exists, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Backend
+				, &ICSqlDatabaseBackendActor::f_Exists
+				, [&]
+				{
+					return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...);
+				}
+			)
+		;
 	}
 
 	template <typename tf_CActor, typename tf_CRow>
-	auto CSqlDatabaseClient::fsp_SelectRows(NConcurrency::TCActor<tf_CActor> _Backend, CSqlSelectOperation _Operation, uint32 _nPipelineLength)
+	auto CSqlDatabaseClient::fsp_SelectRows(NConcurrency::TCActor<tf_CActor> _Backend, NConcurrency::TCWrapped<CSqlSelectOperation> _Operation, uint32 _nPipelineLength)
 		-> NConcurrency::TCAsyncGenerator<NContainer::TCVector<NStorage::TCUniquePointer<TCRowData<tf_CRow>>>>
 	{
-		auto BackendBatches = co_await _Backend(&tf_CActor::f_Select, fg_Move(_Operation));
+		CSqlSelectOperation Operation = co_await fg_Move(_Operation);
+		auto BackendBatches = co_await _Backend(&tf_CActor::f_Select, fg_Move(Operation));
 		for (auto iBatch = co_await fg_Move(BackendBatches).f_GetPipelinedIterator(_nPipelineLength); iBatch; co_await ++iBatch)
 		{
 			NContainer::TCVector<NStorage::TCUniquePointer<TCRowData<tf_CRow>>> Batch;
@@ -1677,7 +1845,11 @@ namespace NMib::NSQL
 
 	// Runs _fFunction inside a savepoint and rolls back to it if the callback fails. The callback must leave the transaction open.
 	// An error releasing or rolling back to the savepoint takes precedence over the callback's error.
-	// Scopes must finish in reverse creation order. Ending an outer scope while an inner one is open fails, as does ending a scope whose savepoint is already gone.
+	// Scopes must finish in reverse creation order. An outer scope that ends while an inner one is open fails, as does ending a scope whose savepoint is already gone.
+	// Statements run in the innermost open savepoint, so an outer scope must not issue statements while an inner scope runs: a failing inner scope rolls them back.
+	// A failing outer scope rolls back the work of the inner scopes that are still open, and they fail. Until they end, the transaction refuses statements,
+	// new savepoints and the commit, so that an inner scope that keeps running, as after a timeout, cannot add work outside its savepoint.
+	// f_ReleaseSavepoint refuses a savepoint that encloses a running scope, and f_RollbackToSavepoint to one ends the scope as a failing outer scope does.
 	// Keep the original transaction handle until this future completes. On SQLite, destroying that handle rolls back the transaction even while scope handles exist.
 	template <typename tf_FFunction>
 	auto CSqlTransaction::f_WithTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CSqlTransaction *>(nullptr))))::CValue>
@@ -1696,6 +1868,7 @@ namespace NMib::NSQL
 		// Moving the result can throw.
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
+		// A coroutine abandoned before the savepoint name arrives leaves its scope open, so the transaction refuses the commit and its owner rolls back.
 		auto Savepoint = co_await _Transaction.fp_CreateScopeSavepoint();
 		auto CallbackTransaction = _Transaction.fp_CopyHandleForScope();
 
@@ -1734,21 +1907,48 @@ namespace NMib::NSQL
 	template <typename tf_CTable>
 	NConcurrency::TCFuture<void> CSqlTransaction::f_Insert(tf_CTable const &_Table, typename tf_CTable::CRow &&_Row)
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Insert, NPrivate::fg_SqlInsertOperation(_Table, fg_Move(_Row)));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Insert
+				, [&]
+				{
+					return NPrivate::fg_SqlInsertOperation(_Table, fg_Move(_Row));
+				}
+			)
+		;
 	}
 
 	template <typename tf_CTable, typename ...tfp_CValues>
 	NConcurrency::TCFuture<void> CSqlTransaction::f_Insert(tf_CTable const &_Table, tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlTableInsertValuesMatch<tf_CTable, tfp_CValues...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Insert, NPrivate::fg_SqlInsertOperation(_Table, fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Insert
+				, [&]
+				{
+					return NPrivate::fg_SqlInsertOperation(_Table, fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto &tf_PreparedInsert, typename ...tfp_CValues>
 	NConcurrency::TCFuture<void> CSqlTransaction::f_Insert(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedInsertValuesMatch<tf_PreparedInsert, tfp_CValues...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Insert, NPrivate::fg_SqlInsertOperation<tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Insert
+				, [&]
+				{
+					return NPrivate::fg_SqlInsertOperation<tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto &tf_PreparedInsert>
@@ -1774,7 +1974,13 @@ namespace NMib::NSQL
 		return NPrivate::fg_SqlInsertReturning<tf_pMember, tf_PreparedInsert>
 			(
 				mp_Transaction
-				, NPrivate::fg_SqlInsertReturningOperation<tf_pMember, tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlInsertReturningOperation<tf_pMember, tf_PreparedInsert>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1783,7 +1989,16 @@ namespace NMib::NSQL
 	NConcurrency::TCFuture<umint> CSqlTransaction::f_Upsert(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedUpsertValuesMatch<tf_PreparedUpsert, tfp_CValues...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Upsert, NPrivate::fg_SqlUpsertOperation<tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Upsert
+				, [&]
+				{
+					return NPrivate::fg_SqlUpsertOperation<tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedUpsert, typename ...tfp_CValues>
@@ -1794,7 +2009,13 @@ namespace NMib::NSQL
 			(
 				mp_Transaction
 				, &ICSqlTransactionActor::f_UpsertReturning
-				, NPrivate::fg_SqlUpsertReturningOperation<tf_pMember, tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlUpsertReturningOperation<tf_pMember, tf_PreparedUpsert>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1803,7 +2024,16 @@ namespace NMib::NSQL
 	NConcurrency::TCFuture<umint> CSqlTransaction::f_Update(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedUpdateValuesMatch<tf_PreparedUpdate, tfp_CValues...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Update, NPrivate::fg_SqlUpdateOperation<tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Update
+				, [&]
+				{
+					return NPrivate::fg_SqlUpdateOperation<tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedUpdate, typename ...tfp_CValues>
@@ -1814,7 +2044,13 @@ namespace NMib::NSQL
 			(
 				mp_Transaction
 				, &ICSqlTransactionActor::f_UpdateReturning
-				, NPrivate::fg_SqlUpdateReturningOperation<tf_pMember, tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlUpdateReturningOperation<tf_pMember, tf_PreparedUpdate>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1823,7 +2059,16 @@ namespace NMib::NSQL
 	NConcurrency::TCFuture<umint> CSqlTransaction::f_Delete(tfp_CValues && ...p_Values)
 		requires (NPrivate::fg_SqlPreparedDeleteValuesMatch<tf_PreparedDelete, tfp_CValues...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Delete, NPrivate::fg_SqlDeleteOperation<tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Delete
+				, [&]
+				{
+					return NPrivate::fg_SqlDeleteOperation<tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...);
+				}
+			)
+		;
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedDelete, typename ...tfp_CValues>
@@ -1834,7 +2079,13 @@ namespace NMib::NSQL
 			(
 				mp_Transaction
 				, &ICSqlTransactionActor::f_DeleteReturning
-				, NPrivate::fg_SqlDeleteReturningOperation<tf_pMember, tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlDeleteReturningOperation<tf_pMember, tf_PreparedDelete>(fg_Forward<tfp_CValues>(p_Values)...);
+					}
+				)
 			)
 		;
 	}
@@ -1920,7 +2171,13 @@ namespace NMib::NSQL
 		return CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Transaction.f_GetActor()
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(fg_Move(_Param), _Settings)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(fg_Move(_Param), _Settings);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1933,7 +2190,13 @@ namespace NMib::NSQL
 		return CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Transaction.f_GetActor()
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(CSqlSelectSettings{}, fg_Move(_Param0), fg_Move(_Param1), fg_Move(p_Params)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(CSqlSelectSettings{}, fg_Move(_Param0), fg_Move(_Param1), fg_Move(p_Params)...);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1947,7 +2210,13 @@ namespace NMib::NSQL
 		return CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Transaction.f_GetActor()
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings, fg_Move(_Param0), fg_Move(_Param1), fg_Move(p_Params)...)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings, fg_Move(_Param0), fg_Move(_Param1), fg_Move(p_Params)...);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1960,7 +2229,13 @@ namespace NMib::NSQL
 		return CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, typename NTraits::TCDecay<decltype(tf_PreparedSelect)>::CRow>
 			(
 				mp_Transaction.f_GetActor()
-				, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings)
+				, NPrivate::fg_SqlBuildOperation
+				(
+					[&]
+					{
+						return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>(_Settings);
+					}
+				)
 				, m_nPipelineLength
 			)
 		;
@@ -1993,7 +2268,13 @@ namespace NMib::NSQL
 				CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, CRow>
 				(
 					mp_Transaction.f_GetActor()
-					, NPrivate::fg_SqlSelectOperation<tf_PreparedJoin>(CSqlSelectSettings{})
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlSelectOperation<tf_PreparedJoin>(CSqlSelectSettings{});
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -2012,7 +2293,13 @@ namespace NMib::NSQL
 				CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, CProjectionRow>
 				(
 					mp_Transaction.f_GetActor()
-					, NPrivate::fg_SqlProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(CSqlSelectSettings{}, fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(CSqlSelectSettings{}, fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -2031,7 +2318,13 @@ namespace NMib::NSQL
 				CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, CRow>
 				(
 					mp_Transaction.f_GetActor()
-					, NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -2050,7 +2343,13 @@ namespace NMib::NSQL
 				CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, CProjectionRow>
 				(
 					mp_Transaction.f_GetActor()
-					, NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -2069,7 +2368,13 @@ namespace NMib::NSQL
 				CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, CRow>
 				(
 					mp_Transaction.f_GetActor()
-					, NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowSelectOperation<tf_PreparedSelect>(fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -2088,7 +2393,13 @@ namespace NMib::NSQL
 				CSqlDatabaseClient::fsp_SelectRows<ICSqlTransactionActor, CProjectionRow>
 				(
 					mp_Transaction.f_GetActor()
-					, NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...)
+					, NPrivate::fg_SqlBuildOperation
+					(
+						[&]
+						{
+							return NPrivate::fg_SqlTwoRowProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(fg_Move(p_Params)...);
+						}
+					)
 					, m_nPipelineLength
 				)
 				, m_nPipelineLength
@@ -2100,14 +2411,32 @@ namespace NMib::NSQL
 	auto CSqlTransaction::f_Count(tfp_CParams ...p_Params) -> NConcurrency::TCFuture<umint>
 		requires (NPrivate::fg_SqlPreparedSelectParametersMatch<tf_PreparedSelect, tfp_CParams...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Count, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Count
+				, [&]
+				{
+					return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...);
+				}
+			)
+		;
 	}
 
 	template <auto &tf_PreparedSelect, typename ...tfp_CParams>
 	auto CSqlTransaction::f_Exists(tfp_CParams ...p_Params) -> NConcurrency::TCFuture<bool>
 		requires (NPrivate::fg_SqlPreparedSelectParametersMatch<tf_PreparedSelect, tfp_CParams...>())
 	{
-		return mp_Transaction(&ICSqlTransactionActor::f_Exists, NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...));
+		return NPrivate::fg_SqlCallWithOperation
+			(
+				mp_Transaction
+				, &ICSqlTransactionActor::f_Exists
+				, [&]
+				{
+					return NPrivate::fg_SqlSelectOperation<tf_PreparedSelect>({}, fg_Move(p_Params)...);
+				}
+			)
+		;
 	}
 
 	template <typename t_CConnection, auto &t_Repository>

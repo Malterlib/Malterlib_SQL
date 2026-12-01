@@ -37,9 +37,20 @@ namespace NMib::NSQL::NPrivate
 				return nullptr;
 			}
 
+			// SQLite keeps using the original allocation when xRealloc fails, but fg_Resize can free it on failure, so a failed allocation must leave it alone.
 			umint NewSize = umint(_nBytes);
+			umint OldSize = NMib::NMemory::fg_Size(_pMemory);
+			if (NewSize <= OldSize && NewSize >= OldSize / 2)
+				return _pMemory;
 
-			return NMib::NMemory::fg_Resize(_pMemory, NewSize, 0, NMib::EAllocationFlag_SizeNotNeeded);
+			void *pNewMemory = NMib::NMemory::fg_Alloc(NewSize);
+			if (!pNewMemory)
+				return nullptr;
+
+			NMib::NMemory::fg_MemCopy(static_cast<uint8 *>(pNewMemory), static_cast<uint8 const *>(_pMemory), fg_Min(OldSize, NewSize));
+			NMib::NMemory::fg_FreeNoSize(_pMemory);
+
+			return pNewMemory;
 		}
 
 		int fg_SqliteSize(void *_pMemory)

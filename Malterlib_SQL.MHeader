@@ -233,6 +233,7 @@ Property
 		}
 	}
 
+	// As with the other dependencies between Malterlib libraries, a configuration that enables SQL also enables SQL_SQLite.
 	%Dependency "Lib_Malterlib_SQL_SQLite"
 	{
 		Dependency.Indirect true

@@ -453,10 +453,20 @@ namespace NMib::NSQL::NPrivate
 			return TCSqlParameterTypesMatch<CParameterTypes, tfp_CValues...>::fs_Match();
 	}
 
+	// An upsert inserts the implicit insert columns, which leave out an autoincrement key, so a conflict target with that key never matches the inserted
+	// row and the upsert inserts a new row instead of updating.
+	template <auto &tf_Table, auto ...tfp_pMembers>
+	constexpr bool fg_SqlUpsertConflictColumnsAreInserted(TCSqlSelectedColumns<tfp_pMembers...> const &_Conflict)
+	{
+		return (!fg_SqlTableMemberIsGeneratedPrimaryKey<tf_Table, tfp_pMembers>() && ...);
+	}
+
 	template <auto &tf_PreparedUpsert, typename ...tfp_CValues>
 	constexpr bool fg_SqlPreparedUpsertValuesMatch()
 	{
-		return fg_SqlTableImplicitInsertValuesMatch<tf_PreparedUpsert.m_Table, tfp_CValues...>();
+		return fg_SqlUpsertConflictColumnsAreInserted<tf_PreparedUpsert.m_Table>(tf_PreparedUpsert.m_Conflict)
+			&& fg_SqlTableImplicitInsertValuesMatch<tf_PreparedUpsert.m_Table, tfp_CValues...>()
+		;
 	}
 
 	template <typename tf_CTable, umint tf_iColumn, typename ...tfp_CValues>
@@ -1689,6 +1699,7 @@ namespace NMib::NSQL::NPrivate
 	template <auto &t_PreparedSelect>
 	constexpr auto gc_SqlPreparedSelectWithLimit = t_PreparedSelect.f_WithLimit();
 
+	// Projections take a prepared select of one table. A compound select has no table to project, so projecting one fails to compile.
 	template <auto &tf_PreparedSelect, typename tf_CProjectionRow, auto ...tfp_pMembers>
 	constexpr CSqlQueryID fg_SqlPreparedProjectedSelectQueryID()
 	{
@@ -1941,22 +1952,43 @@ namespace NMib::NSQL::NPrivate
 		return {Hash};
 	}
 
-	// The table position distinguishes same-named columns of different joined tables.
+	// A chained join predicate's left member resolves by row type to the nearest earlier table, so a chain can follow a hierarchy through repeated tables.
+	// A join on an earlier table of the same row type, or on a member that only an earlier table maps, must come before the later table in the chain.
+	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable, typename ...tp_CTables>
+	struct TCSqlJoinLeftTableIndex;
+
+	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable>
+	struct TCSqlJoinLeftTableIndex<t_CRow, t_iRightTable, t_iCurrentTable>
+	{
+		static constexpr bool mc_bFound = false;
+		static constexpr umint mc_iTable = 0;
+	};
+
+	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable, typename t_CTable, typename ...tp_CTables>
+	struct TCSqlJoinLeftTableIndex<t_CRow, t_iRightTable, t_iCurrentTable, t_CTable, tp_CTables...>
+	{
+		using CNext = TCSqlJoinLeftTableIndex<t_CRow, t_iRightTable, t_iCurrentTable + 1, tp_CTables...>;
+		static constexpr bool mc_bCurrentMatches = t_iCurrentTable < t_iRightTable && NTraits::cIsSame<t_CRow, typename t_CTable::CRow>;
+		static constexpr bool mc_bFound = CNext::mc_bFound || mc_bCurrentMatches;
+		static constexpr umint mc_iTable = CNext::mc_bFound ? CNext::mc_iTable : (mc_bCurrentMatches ? t_iCurrentTable : 0);
+	};
+
+	// The table position distinguishes same-named columns of different joined tables. The right operand's table also tells which ON clause a predicate is in.
 	template <typename tf_CMember, typename ...tfp_CTables>
-	constexpr uint64 fg_SqlColumnHashAcrossTables(tf_CMember _pMember, tfp_CTables const & ...p_Tables)
+	constexpr uint64 fg_SqlColumnHashInTable(umint _iTable, tf_CMember _pMember, tfp_CTables const & ...p_Tables)
 	{
 		uint64 Hash = 0;
-		uint64 iTable = 0;
+		umint iTable = 0;
 		(
 			[&]
 			{
-				++iTable;
 				if constexpr (requires { fg_SqlColumnHashForMember(p_Tables, _pMember); })
 				{
-					uint64 ColumnHash = fg_SqlColumnHashForMember(p_Tables, _pMember);
-					if (ColumnHash != 0)
-						Hash = fg_SqlHashMixValue(ColumnHash, iTable);
+					if (iTable == _iTable)
+						Hash = fg_SqlHashMixValue(fg_SqlColumnHashForMember(p_Tables, _pMember), uint64(iTable + 1));
 				}
+
+				++iTable;
 			}
 			()
 			, ...
@@ -1965,26 +1997,38 @@ namespace NMib::NSQL::NPrivate
 		return Hash;
 	}
 
-	template <auto tf_pLeftMember, auto tf_pRightMember, ESqlPredicateType tf_Type, typename ...tfp_CTables>
+	// The operands resolve to tables as in SQL generation, so join conditions that read different columns get different query IDs.
+	template <umint tf_iRightTable, auto tf_pLeftMember, auto tf_pRightMember, ESqlPredicateType tf_Type, typename ...tfp_CTables>
 	constexpr uint64 fg_SqlHashJoinOn(uint64 _Hash, TCSqlJoinOnCompare<tf_pLeftMember, tf_pRightMember, tf_Type> const &_JoinOn, tfp_CTables const & ...p_Tables)
 	{
+		using CLeftPredicateRow = typename TCSqlMemberPointerTraits<tf_pLeftMember>::CRow;
+		constexpr umint c_iLeftTable = TCSqlJoinLeftTableIndex<CLeftPredicateRow, tf_iRightTable, 0, tfp_CTables...>::mc_iTable;
+
 		_Hash = fg_SqlHashMixValue(_Hash, uint64(tf_Type));
-		_Hash = fg_SqlHashMixValue(_Hash, fg_SqlColumnHashAcrossTables(tf_pLeftMember, p_Tables...));
-		_Hash = fg_SqlHashMixValue(_Hash, fg_SqlColumnHashAcrossTables(tf_pRightMember, p_Tables...));
+		_Hash = fg_SqlHashMixValue(_Hash, fg_SqlColumnHashInTable(c_iLeftTable, tf_pLeftMember, p_Tables...));
+		_Hash = fg_SqlHashMixValue(_Hash, fg_SqlColumnHashInTable(tf_iRightTable, tf_pRightMember, p_Tables...));
 
 		return _Hash;
 	}
 
-	template <auto tf_pLeftMember, auto tf_pRightMember, typename ...tfp_CTables>
+	template <umint tf_iRightTable, auto tf_pLeftMember, auto tf_pRightMember, typename ...tfp_CTables>
 	constexpr uint64 fg_SqlHashJoinOn(uint64 _Hash, TCSqlJoinOnEqual<tf_pLeftMember, tf_pRightMember> const &_JoinOn, tfp_CTables const & ...p_Tables)
 	{
-		return fg_SqlHashJoinOn(_Hash, TCSqlJoinOnCompare<tf_pLeftMember, tf_pRightMember, ESqlPredicateType::mc_EqualParameter>{}, p_Tables...);
+		return fg_SqlHashJoinOn<tf_iRightTable>(_Hash, TCSqlJoinOnCompare<tf_pLeftMember, tf_pRightMember, ESqlPredicateType::mc_EqualParameter>{}, p_Tables...);
 	}
 
-	template <typename ...tfp_CPredicates, typename ...tfp_CTables>
+	template <umint tf_iRightTable, typename ...tfp_CPredicates, typename ...tfp_CTables>
 	constexpr uint64 fg_SqlHashJoinOn(uint64 _Hash, TCSqlJoinOnAll<tfp_CPredicates...> const &_JoinOn, tfp_CTables const & ...p_Tables)
 	{
-		((_Hash = fg_SqlHashJoinOn(_Hash, tfp_CPredicates{}, p_Tables...)), ...);
+		((_Hash = fg_SqlHashJoinOn<tf_iRightTable>(_Hash, tfp_CPredicates{}, p_Tables...)), ...);
+
+		return _Hash;
+	}
+
+	template <typename ...tfp_CTerms, umint ...tfp_iTerms, typename ...tfp_CTables>
+	constexpr uint64 fg_SqlHashJoinTerms(uint64 _Hash, TCSqlJoinTerms<tfp_CTerms...> const &_Terms, std::index_sequence<tfp_iTerms...> _TermIndices, tfp_CTables const & ...p_Tables)
+	{
+		((_Hash = fg_SqlHashMixValue(_Hash, uint64(tfp_CTerms::mc_JoinType)), _Hash = fg_SqlHashJoinOn<tfp_iTerms + 1>(_Hash, typename tfp_CTerms::CJoinOn{}, p_Tables...)), ...);
 
 		return _Hash;
 	}
@@ -1997,7 +2041,7 @@ namespace NMib::NSQL::NPrivate
 		Hash = fg_SqlHashMixValue(Hash, uint64(tf_JoinType));
 		Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, _LeftTable.m_NameHash), _LeftTable);
 		Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, _RightTable.m_NameHash), _RightTable);
-		Hash = fg_SqlHashJoinOn(Hash, _JoinOn, _LeftTable, _RightTable);
+		Hash = fg_SqlHashJoinOn<1>(Hash, _JoinOn, _LeftTable, _RightTable);
 
 		return {Hash};
 	}
@@ -2029,8 +2073,8 @@ namespace NMib::NSQL::NPrivate
 		Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, _LeftTable.m_NameHash), _LeftTable);
 		Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, _MiddleTable.m_NameHash), _MiddleTable);
 		Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, _RightTable.m_NameHash), _RightTable);
-		Hash = fg_SqlHashJoinOn(Hash, _FirstJoinOn, _LeftTable, _MiddleTable, _RightTable);
-		Hash = fg_SqlHashJoinOn(Hash, _SecondJoinOn, _LeftTable, _MiddleTable, _RightTable);
+		Hash = fg_SqlHashJoinOn<1>(Hash, _FirstJoinOn, _LeftTable, _MiddleTable, _RightTable);
+		Hash = fg_SqlHashJoinOn<2>(Hash, _SecondJoinOn, _LeftTable, _MiddleTable, _RightTable);
 
 		return {Hash};
 	}
@@ -2042,7 +2086,7 @@ namespace NMib::NSQL::NPrivate
 		uint64 Hash = gc_SqlHashSeed;
 		Hash = fg_SqlHashMixValue(Hash, uint64(ESqlQueryTag::mc_JoinNSelect));
 		((Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, p_Tables.m_NameHash), p_Tables)), ...);
-		((Hash = fg_SqlHashMixValue(Hash, uint64(tfp_CTerms::mc_JoinType)), Hash = fg_SqlHashJoinOn(Hash, typename tfp_CTerms::CJoinOn{}, p_Tables...)), ...);
+		Hash = fg_SqlHashJoinTerms(Hash, _Terms, std::make_index_sequence<sizeof...(tfp_CTerms)>{}, p_Tables...);
 
 		return {Hash};
 	}
@@ -2233,25 +2277,6 @@ namespace NMib::NSQL::NPrivate
 		fg_SqlAppendJoinOn(Join, _LeftTable, _MiddleTable, _RightTable, _JoinOn);
 		_Description.m_Joins.f_InsertLast(fg_Move(Join));
 	}
-
-	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable, typename ...tp_CTables>
-	struct TCSqlJoinLeftTableIndex;
-
-	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable>
-	struct TCSqlJoinLeftTableIndex<t_CRow, t_iRightTable, t_iCurrentTable>
-	{
-		static constexpr bool mc_bFound = false;
-		static constexpr umint mc_iTable = 0;
-	};
-
-	template <typename t_CRow, umint t_iRightTable, umint t_iCurrentTable, typename t_CTable, typename ...tp_CTables>
-	struct TCSqlJoinLeftTableIndex<t_CRow, t_iRightTable, t_iCurrentTable, t_CTable, tp_CTables...>
-	{
-		using CNext = TCSqlJoinLeftTableIndex<t_CRow, t_iRightTable, t_iCurrentTable + 1, tp_CTables...>;
-		static constexpr bool mc_bCurrentMatches = t_iCurrentTable < t_iRightTable && NTraits::cIsSame<t_CRow, typename t_CTable::CRow>;
-		static constexpr bool mc_bFound = CNext::mc_bFound || mc_bCurrentMatches;
-		static constexpr umint mc_iTable = CNext::mc_bFound ? CNext::mc_iTable : (mc_bCurrentMatches ? t_iCurrentTable : 0);
-	};
 
 	template <umint tf_iRightTable, typename tf_CTables, auto tf_pLeftMember, auto tf_pRightMember, ESqlPredicateType tf_Type>
 	void fg_SqlAppendJoinOn(CSqlJoinDescription &_Join, tf_CTables const &_Tables, TCSqlJoinOnCompare<tf_pLeftMember, tf_pRightMember, tf_Type> const &_JoinOn);
@@ -3048,6 +3073,8 @@ namespace NMib::NSQL::NPrivate
 		return Operation;
 	}
 
+	// Binds one value to every column in declaration order. Whether a column is generated is not part of the table type, so tables with
+	// generated columns insert through a whole row or a prepared insert, which omit them.
 	template <typename tf_CTable, typename ...tfp_CValues>
 	CSqlInsertOperation fg_SqlInsertOperation(tf_CTable const &_Table, tfp_CValues && ...p_Values)
 		requires (fg_SqlTableInsertValuesMatch<tf_CTable, tfp_CValues...>())
@@ -3127,12 +3154,14 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedInsert, typename tf_CActor>
-	auto fg_SqlInsertReturning(NConcurrency::TCActor<tf_CActor> _Actor, CSqlInsertOperation _Operation) -> NConcurrency::TCFuture<typename TCSqlMemberPointerTraits<tf_pMember>::CMember>
+	auto fg_SqlInsertReturning(NConcurrency::TCActor<tf_CActor> _Actor, NConcurrency::TCWrapped<CSqlInsertOperation> _Operation)
+		-> NConcurrency::TCFuture<typename TCSqlMemberPointerTraits<tf_pMember>::CMember>
 	{
 		// TCSqlTypeTraits::fs_FromSqlStorage can throw when converting a mapped member.
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
-		CSqlValue Value = co_await _Actor(&tf_CActor::f_InsertReturning, fg_Move(_Operation));
+		CSqlInsertOperation Operation = co_await fg_Move(_Operation);
+		CSqlValue Value = co_await _Actor(&tf_CActor::f_InsertReturning, fg_Move(Operation));
 
 		// The database checks the storage range before committing a standalone insert, but mapped-type conversion happens afterward.
 		// Use an explicit transaction when a conversion failure must undo the insert.
@@ -3296,13 +3325,14 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <auto tf_pMember, auto &tf_PreparedMutation, typename tf_CActor, typename tf_COperation, typename tf_FFunction>
-	auto fg_SqlMutationReturning(NConcurrency::TCActor<tf_CActor> _Actor, tf_FFunction _fFunction, tf_COperation _Operation)
+	auto fg_SqlMutationReturning(NConcurrency::TCActor<tf_CActor> _Actor, tf_FFunction _fFunction, NConcurrency::TCWrapped<tf_COperation> _Operation)
 		-> NConcurrency::TCFuture<typename TCSqlMemberPointerTraits<tf_pMember>::CMember>
 	{
 		// TCSqlTypeTraits::fs_FromSqlStorage can throw when converting a mapped member.
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
-		CSqlValue Value = co_await _Actor(_fFunction, fg_Move(_Operation));
+		tf_COperation Operation = co_await fg_Move(_Operation);
+		CSqlValue Value = co_await _Actor(_fFunction, fg_Move(Operation));
 
 		// Mapped-type conversion runs after a standalone mutation commits.
 		co_return fg_SqlReturningMemberValue<tf_pMember>(fg_Move(Value), tf_PreparedMutation.m_Table);
@@ -3458,6 +3488,32 @@ namespace NMib::NSQL::NPrivate
 		}
 		else
 			return fg_SqlProjectionSelectOperation<tf_PreparedSelect, tf_CResult, tfp_pMembers...>(CSqlSelectSettings{}, fg_Forward<tfp_CParams>(p_Params)...);
+	}
+
+	// TCSqlTypeTraits::fs_ToSqlStorage and the parameter range checks throw while an operation is built. A typed call returns that error through its
+	// future because its caller can be a coroutine without a capture scope.
+	template <typename tf_FBuild>
+	auto fg_SqlBuildOperation(tf_FBuild &&_fBuild) -> NConcurrency::TCWrapped<decltype(_fBuild())>
+	{
+		try
+		{
+			return _fBuild();
+		}
+		catch (...)
+		{
+			return NException::fg_CurrentException();
+		}
+	}
+
+	template <typename tf_CActor, typename tf_CActorClass, typename tf_CReturn, typename tf_COperation, typename tf_FBuild>
+	auto fg_SqlCallWithOperation(tf_CActor &_Actor, NConcurrency::TCFuture<tf_CReturn>(tf_CActorClass:: *_fFunction)(tf_COperation _Operation), tf_FBuild &&_fBuild)
+		-> NConcurrency::TCFuture<tf_CReturn>
+	{
+		auto Operation = fg_SqlBuildOperation(fg_Forward<tf_FBuild>(_fBuild));
+		if (!Operation)
+			return fg_Move(Operation).f_GetException();
+
+		return _Actor(_fFunction, fg_Move(*Operation));
 	}
 
 	// A non-coroutine callback can throw before returning a future. Capture that error so the scope can still roll back.

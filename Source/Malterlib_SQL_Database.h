@@ -1686,7 +1686,7 @@ namespace NMib::NSQL
 			requires (!NPrivate::cSqlTransactionRowStream<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>)
 		;
 
-		uint32 m_nPipelineLength = 5;
+		uint32 m_nPipelineLength = 5; // Must be at least one: zero is a caller programming error that f_GetPipelinedIterator asserts on, not a configuration error.
 
 	private:
 		friend struct CSqlTransaction;
@@ -1704,7 +1704,7 @@ namespace NMib::NSQL
 			requires (NPrivate::fg_SqlPreparedSelectHasNoParameters<tf_PreparedSelect>())
 		;
 		template <typename tf_CActor, typename tf_CRow>
-		static auto fsp_SelectRows(NConcurrency::TCActor<tf_CActor> _Backend, CSqlSelectOperation _Operation, uint32 _nPipelineLength)
+		static auto fsp_SelectRows(NConcurrency::TCActor<tf_CActor> _Backend, NConcurrency::TCWrapped<CSqlSelectOperation> _Operation, uint32 _nPipelineLength)
 			-> NConcurrency::TCAsyncGenerator<NContainer::TCVector<NStorage::TCUniquePointer<TCRowData<tf_CRow>>>>
 		;
 		template <typename tf_CRow>
@@ -1935,7 +1935,7 @@ namespace NMib::NSQL
 			requires (!NPrivate::cSqlTransactionRowStream<typename decltype(_fFunction(fg_Move(*static_cast<CSqlTransaction *>(nullptr))))::CValue>)
 		;
 
-		uint32 m_nPipelineLength = 5;
+		uint32 m_nPipelineLength = 5; // Must be at least one: zero is a caller programming error that f_GetPipelinedIterator asserts on, not a configuration error.
 
 	private:
 		friend struct CSqlDatabaseClient;

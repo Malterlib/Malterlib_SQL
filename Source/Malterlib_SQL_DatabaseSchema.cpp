@@ -33,6 +33,41 @@ namespace NMib::NSQL::NPrivate
 			return fg_IsIdentifierStart(_Char) || (_Char >= '0' && _Char <= '9') || _Char == '$';
 		}
 
+		// Returns the index after the comment that starts at _iChar, or _iChar when no comment starts there.
+		aint fg_SqlCommentEnd(ch8 const *_pSql, aint _Length, aint _iChar, bool _bPostgres)
+		{
+			aint iChar = _iChar;
+			if (_pSql[iChar] == '-' && iChar + 1 < _Length && _pSql[iChar + 1] == '-')
+			{
+				// PostgreSQL ends a line comment at a carriage return or line feed. SQLite requires a line feed.
+				while (iChar < _Length && _pSql[iChar] != '\n' && !(_bPostgres && _pSql[iChar] == '\r'))
+					++iChar;
+			}
+			else if (_pSql[iChar] == '/' && iChar + 1 < _Length && _pSql[iChar + 1] == '*')
+			{
+				// PostgreSQL allows nested block comments.
+				umint nDepth = 1;
+				iChar += 2;
+				while (iChar < _Length && nDepth > 0)
+				{
+					if (_pSql[iChar] == '*' && iChar + 1 < _Length && _pSql[iChar + 1] == '/')
+					{
+						--nDepth;
+						iChar += 2;
+					}
+					else if (_bPostgres && _pSql[iChar] == '/' && iChar + 1 < _Length && _pSql[iChar + 1] == '*')
+					{
+						++nDepth;
+						iChar += 2;
+					}
+					else
+						++iChar;
+				}
+			}
+
+			return iChar;
+		}
+
 		// Calls _fOnToken(iStart, iEnd, Name, bQuoted) for each likely identifier outside recognized literals and comments.
 		// SQLite accepts backticks and brackets as well as double quotes. Doubling a quote escapes it, but the first closing bracket ends a bracketed name.
 		// PostgreSQL uses brackets for subscripts and can delimit strings with dollar quotes.
@@ -81,6 +116,8 @@ namespace NMib::NSQL::NPrivate
 				}
 				else if (Char == '\'')
 				{
+					// SQLite can read a single-quoted string as a table name, as in FROM 'orders'. Views and triggers write names unquoted or in
+					// identifier quotes, so such text is a literal here.
 					for (++iChar; iChar < Length; ++iChar)
 					{
 						if (pSql[iChar] == '\'')
@@ -93,33 +130,8 @@ namespace NMib::NSQL::NPrivate
 					}
 					++iChar;
 				}
-				else if (Char == '-' && iChar + 1 < Length && pSql[iChar + 1] == '-')
-				{
-					// PostgreSQL ends a line comment at a carriage return or line feed. SQLite requires a line feed.
-					while (iChar < Length && pSql[iChar] != '\n' && !(_bPostgres && pSql[iChar] == '\r'))
-						++iChar;
-				}
-				else if (Char == '/' && iChar + 1 < Length && pSql[iChar + 1] == '*')
-				{
-					// PostgreSQL allows nested block comments.
-					umint nDepth = 1;
-					iChar += 2;
-					while (iChar < Length && nDepth > 0)
-					{
-						if (pSql[iChar] == '*' && iChar + 1 < Length && pSql[iChar + 1] == '/')
-						{
-							--nDepth;
-							iChar += 2;
-						}
-						else if (_bPostgres && pSql[iChar] == '/' && iChar + 1 < Length && pSql[iChar + 1] == '*')
-						{
-							++nDepth;
-							iChar += 2;
-						}
-						else
-							++iChar;
-					}
-				}
+				else if (aint iCommentEnd = fg_SqlCommentEnd(pSql, Length, iChar, _bPostgres); iCommentEnd != iChar)
+					iChar = iCommentEnd;
 				else if (Char == '"' || (!_bPostgres && (Char == '`' || Char == '[')))
 				{
 					ch8 Close = Char == '[' ? ']' : Char;
@@ -352,9 +364,17 @@ namespace NMib::NSQL::NPrivate
 			if (iPrevious >= 2 && pSql[iPrevious - 1] == ':' && pSql[iPrevious - 2] == ':')
 				return false;
 
+			// A comment can separate a function name from its argument list.
 			aint iNext = _iEnd;
-			while (iNext < Length && fg_IsSqlSpace(pSql[iNext]))
-				++iNext;
+			while (iNext < Length)
+			{
+				if (fg_IsSqlSpace(pSql[iNext]))
+					++iNext;
+				else if (aint iCommentEnd = fg_SqlCommentEnd(pSql, Length, iNext, _bPostgres); iCommentEnd != iNext)
+					iNext = iCommentEnd;
+				else
+					break;
+			}
 			if (iNext < Length && (pSql[iNext] == '(' || pSql[iNext] == '.'))
 				return false;
 
@@ -399,9 +419,11 @@ namespace NMib::NSQL::NPrivate
 			if (!_bQuoted)
 			{
 				NStr::CStr Token = fg_PostgresFoldIdentifier(NStr::CStr(pSql + _iStart, _iEnd - _iStart));
+				// SQLite reads a PostgreSQL keyword that is not one of its own, such as user, as a name.
+				bool bKeywordInDialect = _bPostgres || sqlite3_keyword_check(Token.f_GetStr(), int(Token.f_GetLen()));
 				for (ch8 const *pKeyword : gc_PostgresQuotedKeywords)
 				{
-					if (Token == pKeyword)
+					if (bKeywordInDialect && Token == pKeyword)
 						return false;
 				}
 				for (ch8 const *pKeyword : gc_SqlSyntaxColumnNameKeywords)
@@ -665,6 +687,38 @@ namespace NMib::NSQL::NPrivate
 		Result += NStr::CStr(pReferences, iActionColumnsStart);
 		Result += fsg_SqlTextRenameIdentifier(NStr::CStr(pReferences + iActionColumnsStart, iActionColumnsEnd - iActionColumnsStart), _OldName, _NewName, true);
 		Result += NStr::CStr(pReferences + iActionColumnsEnd, ReferencesLength - iActionColumnsEnd);
+
+		return Result;
+	}
+
+	// Renames the referenced table in a pg_get_constraintdef definition, keeping a schema qualifier. The table name ends at the first unquoted '('.
+	NStr::CStr fg_PostgresForeignKeyRenameReferencedTable(NStr::CStr const &_Definition, NStr::CStr const &_NewName)
+	{
+		aint iReferences = fg_PostgresForeignKeyFindReferences(_Definition);
+		if (iReferences < 0)
+			return _Definition;
+
+		ch8 const *pDefinition = _Definition.f_GetStr();
+		aint DefinitionLength = _Definition.f_GetLen();
+		aint iTableStart = iReferences + aint(sizeof(" REFERENCES ") - 1);
+		aint iTableEnd = iTableStart;
+		bool bQuoted = false;
+		for (; iTableEnd < DefinitionLength; ++iTableEnd)
+		{
+			ch8 Character = pDefinition[iTableEnd];
+			if (Character == '"')
+				bQuoted = !bQuoted;
+			else if (!bQuoted && Character == '(')
+				break;
+			else if (!bQuoted && Character == '.')
+				iTableStart = iTableEnd + 1;
+		}
+
+		NStr::CStr Result = _Definition.f_Left(umint(iTableStart));
+		Result += "\"";
+		Result += _NewName.f_Replace("\"", "\"\"");
+		Result += "\"";
+		Result += NStr::CStr(pDefinition + iTableEnd, DefinitionLength - iTableEnd);
 
 		return Result;
 	}

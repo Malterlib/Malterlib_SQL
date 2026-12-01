@@ -176,6 +176,9 @@ namespace NMib::NSQL::NPrivate
 				{
 					auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
+					// A read transaction on the shared in-memory writer relies on the sqlite3_stmt_readonly checks of its statements instead of query_only.
+					// They let through statements that only update the query planner statistics, such as PRAGMA optimize, which a read transaction has no
+					// reason to run.
 					if (!bSharedDatabase)
 					{
 						co_await pDatabase->f_Open(Path);
@@ -246,7 +249,7 @@ namespace NMib::NSQL::NPrivate
 		if (mp_bFinished)
 			return DMibErrorDatabaseInstance("Cannot use SQLite transaction after transaction finished");
 
-		return {};
+		return mp_Savepoints.f_CheckNoEndedOpenScope();
 	}
 
 	NConcurrency::TCFuture<void> CSQLiteTransactionActor::f_Insert(CSqlInsertOperation _Operation)
@@ -692,6 +695,8 @@ namespace NMib::NSQL::NPrivate
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
 		if (fp_EndedBySqlite() || mp_bFinished)
 			co_return DMibErrorDatabaseInstance("Cannot create SQLite savepoint after transaction finished");
+		if (auto pException = mp_Savepoints.f_CheckNoEndedOpenScope())
+			co_return pException;
 
 		auto Name = fg_SqliteSavepointName(++mp_iNextSavepoint);
 		co_await fp_ExecuteSavepointSql(fg_SqliteSavepointSql("SAVEPOINT ", Name));
@@ -705,6 +710,8 @@ namespace NMib::NSQL::NPrivate
 		auto Sequence = co_await mp_Sequencer.f_Sequence();
 		if (fp_EndedBySqlite() || mp_bFinished)
 			co_return DMibErrorDatabaseInstance("Cannot release SQLite savepoint after transaction finished");
+		if (auto pException = mp_Savepoints.f_CheckSavepointReleaseEndsNoOpenScope(_Name))
+			co_return pException;
 
 		co_await fp_ExecuteSavepointSql(fg_SqliteSavepointSql("RELEASE SAVEPOINT ", _Name));
 		mp_Savepoints.f_Released(_Name);
@@ -730,10 +737,14 @@ namespace NMib::NSQL::NPrivate
 		if (fp_EndedBySqlite() || mp_bFinished)
 			co_return DMibErrorDatabaseInstance("Cannot end SQLite transaction scope after transaction finished");
 
-		if (auto pException = mp_Savepoints.f_CheckScopeEnd(_Name))
+		if (auto pException = mp_Savepoints.f_StartScopeEnd(_Name))
 			co_return pException;
 
-		if (_End == ESqlTransactionScopeEnd::mc_RollbackAndRelease)
+		NException::CExceptionPointer pReleaseException;
+		if (_End == ESqlTransactionScopeEnd::mc_Release)
+			pReleaseException = mp_Savepoints.f_CheckReleaseEndsNoOpenScope(_Name);
+
+		if (_End == ESqlTransactionScopeEnd::mc_RollbackAndRelease || pReleaseException)
 		{
 			co_await fp_ExecuteSavepointSql(fg_SqliteSavepointSql("ROLLBACK TO SAVEPOINT ", _Name));
 			mp_Savepoints.f_RolledBackTo(_Name);
@@ -741,6 +752,9 @@ namespace NMib::NSQL::NPrivate
 
 		co_await fp_ExecuteSavepointSql(fg_SqliteSavepointSql("RELEASE SAVEPOINT ", _Name));
 		mp_Savepoints.f_Released(_Name);
+
+		if (pReleaseException)
+			co_return fg_Move(pReleaseException);
 
 		co_return {};
 	}
@@ -758,6 +772,10 @@ namespace NMib::NSQL::NPrivate
 
 			co_return {};
 		}
+
+		// A scope that is still running can fail and must then be able to roll back its work.
+		if (mp_Savepoints.f_HasOpenScope())
+			co_return DMibErrorDatabaseInstance("Cannot commit SQLite transaction while a transaction scope is open");
 
 		auto pDatabase = fp_DatabasePointer();
 

@@ -118,6 +118,7 @@ namespace NMib::NSQL
 		uint64 m_nResetTags = 0;
 		uint64 m_NextPreparedStatementID = 0;
 		uint64 m_nCloses = 0;                                                                 // A call to f_Close invalidates any f_Connect still in progress.
+		uint64 m_iConnection = 0;                                                             // Deliveries from the socket of an earlier connection are ignored.
 		bool m_bProtocolCommandInProgress = false;
 		bool m_bClosed = false;
 		bool m_bInTransaction = false;
@@ -269,19 +270,20 @@ namespace NMib::NSQL
 
 	NConcurrency::TCFuture<void> CPostgresClientActor::CInternal::f_ResetStartupConnection()
 	{
-		if (m_Socket)
-		{
-			co_await m_Socket(&NNetwork::CAsyncSocketActor::f_CloseWithLinger, NNetwork::EAsyncSocketStatus_NormalClosure, NStr::CStr("PostgreSQL startup failed"), 1.0).f_Wrap()
-				> NConcurrency::fg_LogError("PostgreSQL client", "Failed to close failed PostgreSQL startup socket")
-			;
-			m_Socket.f_Clear();
-		}
-
+		// Clear the connection state before suspending, as fp_CloseSocket does.
+		auto Socket = fg_Move(m_Socket);
 		f_MarkClosed();
 		m_ReceiveBuffer.f_RemoveFront(m_ReceiveBuffer.f_GetLen());
 		m_ReceivePromise.f_Clear();
 		m_ScramClientFirst.f_Clear();
 		m_ScramClientFinal.f_Clear();
+
+		if (Socket)
+		{
+			co_await Socket(&NNetwork::CAsyncSocketActor::f_CloseWithLinger, NNetwork::EAsyncSocketStatus_NormalClosure, NStr::CStr("PostgreSQL startup failed"), 1.0).f_Wrap()
+				> NConcurrency::fg_LogError("PostgreSQL client", "Failed to close failed PostgreSQL startup socket")
+			;
+		}
 
 		co_return {};
 	}
@@ -316,6 +318,9 @@ namespace NMib::NSQL
 			Internal.f_EndProtocolCommand();
 			co_return DMibErrorInstance("PostgreSQL socket is already connected");
 		}
+
+		// A closed socket can still deliver data and its close while this call clears the receive state and connects the new socket.
+		uint64 iConnection = ++Internal.m_iConnection;
 
 		auto ProtocolCommandCleanup = g_OnScopeExit / [&]
 			{
@@ -401,7 +406,8 @@ namespace NMib::NSQL
 		Internal.m_bInTransaction = false;
 		Internal.m_bTransactionFailed = false;
 
-		NNetwork::CAsyncSocketNewClientConnection NewConnection = co_await Internal.m_ClientActor
+		// A server that is restarting refuses connections, so a failure to reach it is a connection loss that a retry can resolve.
+		auto ConnectResult = co_await Internal.m_ClientActor
 			(
 				&NNetwork::CAsyncSocketClientActor::f_Connect
 				, _Settings.m_Host
@@ -410,23 +416,29 @@ namespace NMib::NSQL
 				, _Settings.m_Port
 				, NNetwork::CSocket_TCP::fs_GetFactory()
 			)
+			.f_Wrap()
 		;
+		if (!ConnectResult)
+			co_return fg_PostgresConnectionLossError(NStr::CStr::CFormat("PostgreSQL connection failed: {}") << ConnectResult.f_GetExceptionStr());
+
+		NNetwork::CAsyncSocketNewClientConnection NewConnection = fg_Move(*ConnectResult);
 
 		// The socket owns its callbacks and the client owns the socket. Strong callback references would keep the session alive after its users release it.
 		// The direct call actor forwards each delivery synchronously to preserve delivery order.
 		NConcurrency::TCWeakActor<CPostgresClientActor> WeakThis = NConcurrency::fg_ThisActor(this);
 		NNetwork::CAsyncSocketCallbacks Callbacks;
-		Callbacks.m_fOnReceiveData = NConcurrency::g_ActorFunctor(NConcurrency::fg_DirectCallActor()) / [WeakThis](NContainer::CSharedByteVector _Data) -> NConcurrency::TCFuture<void>
+		Callbacks.m_fOnReceiveData = NConcurrency::g_ActorFunctor(NConcurrency::fg_DirectCallActor()) / [WeakThis, iConnection]
+			(NContainer::CSharedByteVector _Data) -> NConcurrency::TCFuture<void>
 			{
-				DMibLogWarningOrDiscardResult(WeakThis(&CPostgresClientActor::fp_OnSocketData, fg_Move(_Data)), "PostgreSQL client", "Failed to deliver PostgreSQL socket data");
+				DMibLogWarningOrDiscardResult(WeakThis(&CPostgresClientActor::fp_OnSocketData, iConnection, fg_Move(_Data)), "PostgreSQL client", "Failed to deliver PostgreSQL socket data");
 
 				co_return {};
 			}
 		;
-		Callbacks.m_fOnClose = NConcurrency::g_ActorFunctor(NConcurrency::fg_DirectCallActor()) / [WeakThis]
+		Callbacks.m_fOnClose = NConcurrency::g_ActorFunctor(NConcurrency::fg_DirectCallActor()) / [WeakThis, iConnection]
 			(NNetwork::EAsyncSocketStatus _Status, NStr::CStr _Message, NNetwork::EAsyncSocketCloseOrigin _CloseOrigin) -> NConcurrency::TCFuture<void>
 			{
-				DMibLogWarningOrDiscardResult(WeakThis(&CPostgresClientActor::fp_OnSocketClose), "PostgreSQL client", "Failed to deliver PostgreSQL socket close");
+				DMibLogWarningOrDiscardResult(WeakThis(&CPostgresClientActor::fp_OnSocketClose, iConnection), "PostgreSQL client", "Failed to deliver PostgreSQL socket close");
 
 				co_return {};
 			}
@@ -717,18 +729,19 @@ namespace NMib::NSQL
 	{
 		auto &Internal = *mp_pInternal;
 
-		if (Internal.m_Socket)
-		{
-			co_await Internal.m_Socket(&NNetwork::CAsyncSocketActor::f_CloseWithLinger, NNetwork::EAsyncSocketStatus_NormalClosure, NStr::CStr("PostgreSQL client closed"), 1.0).f_Wrap()
-				> NConcurrency::fg_LogError("PostgreSQL client", "Failed to close PostgreSQL socket")
-			;
-			Internal.m_Socket.f_Clear();
-		}
-
+		// A failed command can reconnect while the close lingers, so the connection state must be cleared before suspending.
+		auto Socket = fg_Move(Internal.m_Socket);
 		Internal.f_MarkClosed();
 		Internal.m_PreparedStatementCache.f_Clear();
 		Internal.m_PreparedParameterTypes.f_Clear();
 		Internal.m_NextPreparedStatementID = 0;
+
+		if (Socket)
+		{
+			co_await Socket(&NNetwork::CAsyncSocketActor::f_CloseWithLinger, NNetwork::EAsyncSocketStatus_NormalClosure, NStr::CStr("PostgreSQL client closed"), 1.0).f_Wrap()
+				> NConcurrency::fg_LogError("PostgreSQL client", "Failed to close PostgreSQL socket")
+			;
+		}
 
 		co_return {};
 	}
@@ -805,6 +818,8 @@ namespace NMib::NSQL
 			}
 		;
 
+		// Statements stay prepared for the session under their SQL. PostgreSQL refuses to run a prepared statement whose result columns a schema change
+		// altered, so SQL whose result columns can change, such as SELECT * from a table that raw DDL or another process alters, must name its columns.
 		NContainer::TCVector<uint32> ParameterTypeOIDs = fg_PostgresBuildParameterTypeOIDs(_Parameters);
 		CPostgresPreparedStatementKey PreparedStatementKey{_Sql, ParameterTypeOIDs};
 		NStr::CStr PreparedStatementName;
@@ -1456,15 +1471,16 @@ namespace NMib::NSQL
 		for (EPostgresValueType ParameterType : _ParameterTypes)
 		{
 			// String arrays carry the text element OID, which PostgreSQL rejects for varchar[].
-			// Prepare declared varchar[] parameters as text[] to match that OID. An inferred varchar[] still rejects the encoded array.
+			// Prepare declared varchar[] parameters as text[] to match that OID. An inferred varchar[] still rejects the encoded array, and SQL that needs
+			// a varchar overload of a function casts the parameter.
 			if (ParameterType == EPostgresValueType::mc_Varchar)
 				ParameterType = EPostgresValueType::mc_Text;
 			else if (ParameterType == EPostgresValueType::mc_Array_Varchar)
 				ParameterType = EPostgresValueType::mc_Array_Text;
 
-			// OID 0 asks the server to infer a type for the NULL parameter.
+			// OID 0 asks the server to infer a type for a NULL or unrecognized parameter. Bind checks an unrecognized value's OID against the inferred type.
 			uint32 TypeOID = fg_PostgresGetValueTypeOID(ParameterType);
-			DMibCheck(TypeOID != 0 || ParameterType == EPostgresValueType::mc_Null);
+			DMibCheck(TypeOID != 0 || ParameterType == EPostgresValueType::mc_Null || ParameterType == EPostgresValueType::mc_Unrecognized);
 			ParameterTypeOIDs.f_InsertLast(TypeOID);
 		}
 
@@ -1534,8 +1550,8 @@ namespace NMib::NSQL
 	}
 
 	// Describes a named statement with unknown parameter types. After DEALLOCATE, another statement can reuse the name with different parameter types.
-	// The caller must own the connection's command turn.
-	NConcurrency::TCFuture<void> CPostgresClientActor::fp_DescribePreparedParameterTypes(NStr::CStr _Name)
+	// The caller must own the connection's command turn. A close can clear the cached types before the caller resumes, so callers use the returned types.
+	NConcurrency::TCFuture<NContainer::TCVector<uint32>> CPostgresClientActor::fp_DescribePreparedParameterTypes(NStr::CStr _Name)
 	{
 		auto &Internal = *mp_pInternal;
 
@@ -1588,9 +1604,9 @@ namespace NMib::NSQL
 				if (!ServerParameterTypeOIDs)
 					co_return DMibErrorInstance("PostgreSQL did not describe the parameters of a prepared statement");
 
-				Internal.m_PreparedParameterTypes[_Name] = fg_Move(*ServerParameterTypeOIDs);
+				Internal.m_PreparedParameterTypes[_Name] = *ServerParameterTypeOIDs;
 
-				co_return {};
+				co_return fg_Move(*ServerParameterTypeOIDs);
 			case 'I': break;
 			default: co_return fp_UnexpectedBackendMessage(MessageRef.m_Type);
 			}
@@ -1621,15 +1637,13 @@ namespace NMib::NSQL
 			}
 		;
 
-		NContainer::TCVector<uint32> const *pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name);
-		if (!pParameterTypeOIDs)
-		{
-			co_await fp_DescribePreparedParameterTypes(_Name);
-			pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name);
-			DMibFastCheck(pParameterTypeOIDs);
-		}
+		NContainer::TCVector<uint32> ParameterTypeOIDs;
+		if (auto const *pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name))
+			ParameterTypeOIDs = *pParameterTypeOIDs;
+		else
+			ParameterTypeOIDs = co_await fp_DescribePreparedParameterTypes(_Name);
 
-		if (auto pException = fg_PostgresCheckParameterTypes(_Name, *pParameterTypeOIDs, _Parameters))
+		if (auto pException = fg_PostgresCheckParameterTypes(_Name, ParameterTypeOIDs, _Parameters))
 			co_return fg_Move(pException);
 
 		CPostgresWriteStream QueryMessages;
@@ -1744,42 +1758,25 @@ namespace NMib::NSQL
 		switch (MessageRef.m_Type)
 		{
 		case '2': co_await fg_PostgresDecodeBindComplete(Stream); break;
+		case 'D': break; // A statement with RETURNING sends rows before its CommandComplete, which carries the affected row count.
 		case 'C':
 			{
+				// Bulk execution repeats a data statement. A statement that drops prepared statements or ends the transaction goes through f_Execute or
+				// f_ExecutePrepared, which track those effects.
 				auto Command = co_await fg_PostgresDecodeCommandComplete(Stream);
 				auto const &Tag = Command.m_Tag;
-				// In CommandComplete, the affected row count follows the OID for INSERT.
+				// In CommandComplete, the affected row count follows the OID for INSERT. Commands such as TRUNCATE or CALL complete without a count.
 				umint iCountStart = Tag.f_GetLen();
-				while (iCountStart != 0 && Tag[iCountStart - 1] != ' ')
+				while (iCountStart != 0 && Tag[iCountStart - 1] >= '0' && Tag[iCountStart - 1] <= '9')
 					--iCountStart;
 
-				if (iCountStart == Tag.f_GetLen())
+				if (iCountStart != 0 && iCountStart != Tag.f_GetLen() && Tag[iCountStart - 1] == ' ')
 				{
-					Response.m_pProtocolError = DMibErrorInstance("PostgreSQL pipelined mutation CommandComplete tag did not include affected row count");
-
-					break;
+					for (umint iChar = iCountStart; iChar < Tag.f_GetLen(); ++iChar)
+						Response.m_AffectedRows = Response.m_AffectedRows * 10 + umint(Tag[iChar] - '0');
 				}
 
-				umint nRows = 0;
-				bool bNumeric = true;
-				for (umint iChar = iCountStart; iChar < Tag.f_GetLen(); ++iChar)
-				{
-					if (Tag[iChar] < '0' || Tag[iChar] > '9')
-					{
-						Response.m_pProtocolError = DMibErrorInstance("PostgreSQL pipelined mutation CommandComplete affected row count was not numeric");
-						bNumeric = false;
-
-						break;
-					}
-
-					nRows = nRows * 10 + umint(Tag[iChar] - '0');
-				}
-
-				if (bNumeric)
-				{
-					Response.m_AffectedRows = nRows;
-					Response.m_bAffectedRowsValid = true;
-				}
+				Response.m_bAffectedRowsValid = true;
 			}
 			break;
 		case 'N': co_await fg_PostgresDecodeErrorResponse(Stream); break;
@@ -1937,12 +1934,7 @@ namespace NMib::NSQL
 		if (auto const *pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name))
 			ParameterTypeOIDs = *pParameterTypeOIDs;
 		else
-		{
-			co_await fp_DescribePreparedParameterTypes(_Name);
-			auto const *pDescribedTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name);
-			DMibFastCheck(pDescribedTypeOIDs);
-			ParameterTypeOIDs = *pDescribedTypeOIDs;
-		}
+			ParameterTypeOIDs = co_await fp_DescribePreparedParameterTypes(_Name);
 
 		NContainer::TCVector<uint16> ResultFormats;
 		ResultFormats.f_InsertLast(uint16(1));
@@ -2186,15 +2178,13 @@ namespace NMib::NSQL
 			)
 		;
 
-		NContainer::TCVector<uint32> const *pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name);
-		if (!pParameterTypeOIDs)
-		{
-			co_await fp_DescribePreparedParameterTypes(_Name);
-			pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name);
-			DMibFastCheck(pParameterTypeOIDs);
-		}
+		NContainer::TCVector<uint32> ParameterTypeOIDs;
+		if (auto const *pParameterTypeOIDs = Internal.m_PreparedParameterTypes.f_FindEqual(_Name))
+			ParameterTypeOIDs = *pParameterTypeOIDs;
+		else
+			ParameterTypeOIDs = co_await fp_DescribePreparedParameterTypes(_Name);
 
-		if (auto pException = fg_PostgresCheckParameterTypes(_Name, *pParameterTypeOIDs, _Parameters))
+		if (auto pException = fg_PostgresCheckParameterTypes(_Name, ParameterTypeOIDs, _Parameters))
 			co_return fg_Move(pException);
 
 		CPostgresWriteStream QueryMessages;
@@ -2517,9 +2507,12 @@ namespace NMib::NSQL
 		co_return {};
 	}
 
-	NConcurrency::TCFuture<void> CPostgresClientActor::fp_OnSocketData(NContainer::CSharedByteVector _Data)
+	NConcurrency::TCFuture<void> CPostgresClientActor::fp_OnSocketData(uint64 _iConnection, NContainer::CSharedByteVector _Data)
 	{
 		auto &Internal = *mp_pInternal;
+
+		if (_iConnection != Internal.m_iConnection)
+			co_return {};
 
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
@@ -2534,9 +2527,12 @@ namespace NMib::NSQL
 		co_return {};
 	}
 
-	NConcurrency::TCFuture<void> CPostgresClientActor::fp_OnSocketClose()
+	NConcurrency::TCFuture<void> CPostgresClientActor::fp_OnSocketClose(uint64 _iConnection)
 	{
 		auto &Internal = *mp_pInternal;
+
+		if (_iConnection != Internal.m_iConnection)
+			co_return {};
 
 		Internal.f_StopKeepAlive();
 		Internal.f_MarkClosed();

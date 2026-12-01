@@ -564,6 +564,7 @@ namespace NMib::NSQL
 		NStr::CStr fg_SqlTextRenameSqliteIdentifier(NStr::CStr const &_Sql, NStr::CStr const &_OldName, NStr::CStr const &_NewName);
 		aint fg_PostgresForeignKeyFindReferences(NStr::CStr const &_Definition);
 		NStr::CStr fg_PostgresForeignKeyRenameColumn(NStr::CStr const &_Definition, NStr::CStr const &_OldName, NStr::CStr const &_NewName);
+		NStr::CStr fg_PostgresForeignKeyRenameReferencedTable(NStr::CStr const &_Definition, NStr::CStr const &_NewName);
 
 		template <typename t_CType, bool t_bEnum = NTraits::cIsEnum<t_CType>>
 		struct TCSqlTypeTraits_Default

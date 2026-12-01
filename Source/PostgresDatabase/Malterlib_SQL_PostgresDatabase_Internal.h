@@ -263,6 +263,7 @@ namespace NMib::NSQL::NPrivate
 		NConcurrency::TCFuture<void> fp_Destroy() override;
 		bool fp_EndedByServer();
 		NException::CExceptionPointer fp_CheckNotFinished();
+		NException::CExceptionPointer fp_CheckUsableInSequence();
 		NConcurrency::TCFuture<NStr::CStr> fp_CreateSavepoint(NPrivate::CSqlSavepointStack::EKind _Kind);
 		CPostgresPreparedSelectCacheEntry fp_GetPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
 		NConcurrency::TCFuture<void> fp_WarmPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
