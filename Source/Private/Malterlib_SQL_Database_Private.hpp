@@ -2782,7 +2782,7 @@ namespace NMib::NSQL::NPrivate
 	};
 
 	template <typename tf_CMember, typename ...tfp_CParams>
-	constexpr CSqlParameterTypesDescription fg_SqlSelectParameterTypes(ESqlValueType const *_pTypes)
+	constexpr CSqlParameterTypesDescription fg_SqlSelectParameterTypes(DMibStaticStorage ESqlValueType const *_pTypes)
 	{
 		CSqlQueryID QueryID{14695981039346656037ull};
 		for (umint iParam = 0; iParam < sizeof...(tfp_CParams); ++iParam)

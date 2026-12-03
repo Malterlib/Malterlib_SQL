@@ -863,7 +863,7 @@ namespace NMib::NSQL::NPrivate
 
 	CPreparedInsertCacheEntry const &CSQLiteTransactionActor::fp_GetPreparedInsert(CSqlInsertOperationDescription const *_pDescription)
 	{
-		if (auto const *pEntry = mp_PreparedInsertCache.f_FindEqual(_pDescription))
+		if (auto const *pEntry = mp_PreparedInsertCache.f_FindEqual(fg_Const(_pDescription)))
 			return *pEntry;
 
 		CPreparedInsertCacheEntry Entry;
@@ -873,9 +873,9 @@ namespace NMib::NSQL::NPrivate
 		Operation.m_pDescription = _pDescription;
 		Entry.m_Sql = fg_SqliteInsertSql(Operation);
 
-		mp_PreparedInsertCache[_pDescription] = fg_Move(Entry);
+		mp_PreparedInsertCache[fg_Const(_pDescription)] = fg_Move(Entry);
 
-		return *mp_PreparedInsertCache.f_FindEqual(_pDescription);
+		return *mp_PreparedInsertCache.f_FindEqual(fg_Const(_pDescription));
 	}
 
 	CPreparedUpdateCacheEntry const &CSQLiteTransactionActor::fp_GetPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription)

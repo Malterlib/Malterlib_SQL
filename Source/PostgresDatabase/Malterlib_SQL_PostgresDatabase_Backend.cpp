@@ -3774,7 +3774,6 @@ namespace NMib::NSQL::NPrivate
 				auto ConnectResult = co_await pEntry->m_Client(&CPostgresClientActor::f_Connect, mp_Settings.m_ConnectionSettings).f_Wrap();
 				if (!ConnectResult)
 				{
-					// NOLINTNEXTLINE(malterlib-coroutine-actor-reference): The entry is off the free list, and CheckDestroy prevents resumption after the pool actor is destroyed.
 					pEntry->m_bConnected = false;
 					pEntry->m_PreparedSelectCache.f_Clear();
 					pEntry->m_PreparedInsertCache.f_Clear();
@@ -3827,6 +3826,7 @@ namespace NMib::NSQL::NPrivate
 					co_return {};
 				}
 
+				auto CheckDestroy = co_await f_CheckDestroyedOnResume();
 				if (pEntry->m_Client)
 					co_await fg_Move(pEntry->m_Client).f_Destroy();
 

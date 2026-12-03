@@ -576,7 +576,7 @@ namespace NMib::NSQL::NPrivate
 	concept cSqlTransactionRowStream = NTraits::cIsSame<t_CType, CSqlRawStream> || NConcurrency::NPrivate::TCIsAsyncGenerator<t_CType>::mc_Value;
 
 	template <typename tf_FFunction, typename tf_CTransaction>
-	auto fg_SqlCallScopeFunction(tf_FFunction &&_fFunction, tf_CTransaction &&_Transaction) -> decltype(_fFunction(fg_Forward<tf_CTransaction>(_Transaction)));
+	auto fg_SqlCallScopeFunction(DMibKeepsGivenFunction tf_FFunction &&_fFunction, tf_CTransaction &&_Transaction) -> decltype(_fFunction(fg_Forward<tf_CTransaction>(_Transaction)));
 	template <typename tf_FBuild>
 	auto fg_SqlBuildOperation(tf_FBuild &&_fBuild) -> NConcurrency::TCWrapped<decltype(_fBuild())>;
 	template <typename tf_CActor, typename tf_CActorClass, typename tf_CReturn, typename tf_COperation, typename tf_FBuild>

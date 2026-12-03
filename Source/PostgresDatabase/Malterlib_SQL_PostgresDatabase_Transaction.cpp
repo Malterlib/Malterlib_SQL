@@ -1190,7 +1190,6 @@ namespace NMib::NSQL::NPrivate
 		return Entry;
 	}
 
-	// NOLINTNEXTLINE(malterlib-coroutine-reference-parameter): The operation description has static storage and outlives every suspension.
 	NConcurrency::TCFuture<void> CPostgresTransactionActor::fp_WarmPreparedSelect(CSqlSelectOperationDescription const *_pDescription)
 	{
 		auto CheckDestroy = co_await f_CheckDestroyedOnResume();
@@ -1238,7 +1237,6 @@ namespace NMib::NSQL::NPrivate
 		return Entry;
 	}
 
-	// NOLINTNEXTLINE(malterlib-coroutine-reference-parameter): The operation description has static storage and outlives every suspension.
 	NConcurrency::TCFuture<void> CPostgresTransactionActor::fp_WarmPreparedInsert(CSqlInsertOperationDescription const *_pDescription)
 	{
 		auto CheckDestroy = co_await f_CheckDestroyedOnResume();
@@ -1281,7 +1279,6 @@ namespace NMib::NSQL::NPrivate
 		return Entry;
 	}
 
-	// NOLINTNEXTLINE(malterlib-coroutine-reference-parameter): The operation description has static storage and outlives every suspension.
 	auto CPostgresTransactionActor::fp_WarmPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes)
 		-> NConcurrency::TCFuture<void>
 	{
@@ -1325,7 +1322,6 @@ namespace NMib::NSQL::NPrivate
 		return Entry;
 	}
 
-	// NOLINTNEXTLINE(malterlib-coroutine-reference-parameter): The operation description has static storage and outlives every suspension.
 	auto CPostgresTransactionActor::fp_WarmPreparedDelete(CSqlDeleteOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes)
 		-> NConcurrency::TCFuture<void>
 	{
@@ -1369,7 +1365,6 @@ namespace NMib::NSQL::NPrivate
 		return Entry;
 	}
 
-	// NOLINTNEXTLINE(malterlib-coroutine-reference-parameter): The operation description has static storage and outlives every suspension.
 	NConcurrency::TCFuture<void> CPostgresTransactionActor::fp_WarmPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription)
 	{
 		auto CheckDestroy = co_await f_CheckDestroyedOnResume();

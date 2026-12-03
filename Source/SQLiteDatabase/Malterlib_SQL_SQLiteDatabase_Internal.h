@@ -279,7 +279,7 @@ namespace NMib::NSQL::NPrivate
 
 		NConcurrency::TCFuture<void> fp_Destroy() override;
 		CPreparedSelectCacheEntry const &fp_GetPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
-		CPreparedInsertCacheEntry const &fp_GetPreparedInsert(CSqlInsertOperationDescription const *_pDescription);
+		CPreparedInsertCacheEntry const &fp_GetPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
 		CPreparedUpdateCacheEntry const &fp_GetPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription);
 		CPreparedDeleteCacheEntry const &fp_GetPreparedDelete(CSqlDeleteOperationDescription const *_pDescription);
 		CPreparedUpsertCacheEntry const &fp_GetPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);
@@ -359,7 +359,7 @@ namespace NMib::NSQL::NPrivate
 		NConcurrency::TCFuture<void> fp_ExecuteSavepointSql(NStr::CStr _Sql);
 		NStorage::TCSharedPointer<CSQLiteDatabaseHandle> fp_DatabasePointer();
 		CPreparedSelectCacheEntry const &fp_GetPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
-		CPreparedInsertCacheEntry const &fp_GetPreparedInsert(CSqlInsertOperationDescription const *_pDescription);
+		CPreparedInsertCacheEntry const &fp_GetPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
 		CPreparedUpdateCacheEntry const &fp_GetPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription);
 		CPreparedDeleteCacheEntry const &fp_GetPreparedDelete(CSqlDeleteOperationDescription const *_pDescription);
 		CPreparedUpsertCacheEntry const &fp_GetPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);

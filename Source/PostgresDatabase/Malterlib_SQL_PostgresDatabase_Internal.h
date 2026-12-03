@@ -171,19 +171,19 @@ namespace NMib::NSQL::NPrivate
 		NConcurrency::TCFuture<void> fp_Destroy() override;
 		NConcurrency::TCFuture<CPostgresConnectionCheckout> fp_CheckoutConnection();
 		NConcurrency::TCFuture<void> fp_WatchConnection(CPostgresConnectionPoolEntry *_pEntry);
-		auto fp_MakeReleaseSubscription(CPostgresConnectionPoolEntry *_pEntry, NStorage::TCSharedPointer<CPostgresConnectionCheckoutState> const &_pState)
+		auto fp_MakeReleaseSubscription(DMibActorEntriesOf(mp_ConnectionPool) CPostgresConnectionPoolEntry *_pEntry, NStorage::TCSharedPointer<CPostgresConnectionCheckoutState> const &_pState)
 			-> NConcurrency::CActorSubscription
 		;
 		void fp_NotifyConnectionAvailable();
-		CPostgresPreparedSelectCacheEntry fp_EnsurePreparedSelect(CSqlSelectOperationDescription const *_pDescription);
+		CPostgresPreparedSelectCacheEntry fp_EnsurePreparedSelect(DMibStaticStorage CSqlSelectOperationDescription const *_pDescription);
 		CPostgresPreparedSelectCacheEntry fp_GetPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
-		CPostgresPreparedInsertCacheEntry fp_EnsurePreparedInsert(CSqlInsertOperationDescription const *_pDescription);
-		CPostgresPreparedInsertCacheEntry fp_GetPreparedInsert(CSqlInsertOperationDescription const *_pDescription);
-		CPostgresPreparedUpdateCacheEntry fp_EnsurePreparedUpdate(CSqlUpdateOperationDescription const *_pDescription);
+		CPostgresPreparedInsertCacheEntry fp_EnsurePreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
+		CPostgresPreparedInsertCacheEntry fp_GetPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
+		CPostgresPreparedUpdateCacheEntry fp_EnsurePreparedUpdate(DMibStaticStorage CSqlUpdateOperationDescription const *_pDescription);
 		CPostgresPreparedUpdateCacheEntry fp_GetPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription);
-		CPostgresPreparedDeleteCacheEntry fp_EnsurePreparedDelete(CSqlDeleteOperationDescription const *_pDescription);
+		CPostgresPreparedDeleteCacheEntry fp_EnsurePreparedDelete(DMibStaticStorage CSqlDeleteOperationDescription const *_pDescription);
 		CPostgresPreparedDeleteCacheEntry fp_GetPreparedDelete(CSqlDeleteOperationDescription const *_pDescription);
-		CPostgresPreparedUpsertCacheEntry fp_EnsurePreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);
+		CPostgresPreparedUpsertCacheEntry fp_EnsurePreparedUpsert(DMibStaticStorage CSqlUpsertOperationDescription const *_pDescription);
 		CPostgresPreparedUpsertCacheEntry fp_GetPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);
 
 		ICSqlSchemaVersions const *mp_pSchemaVersions = nullptr;
@@ -191,8 +191,8 @@ namespace NMib::NSQL::NPrivate
 		NContainer::TCVector<CSqlSchemaVersionDescription> mp_SchemaVersions;
 		NContainer::TCVector<CSqlSchemaMigrationDescription> mp_SchemaMigrations;
 		CPostgresDatabaseBackendSettings mp_Settings;
-		NContainer::TCLinkedList<CPostgresConnectionPoolEntry> mp_ConnectionPool; // Checkouts borrow pointers to entries, which remain until actor destruction.
-		DMibListLinkDS_List(CPostgresConnectionPoolEntry, m_FreeLink) mp_FreeConnectionPoolEntries;
+		DMibActorEntries(Destroy) NContainer::TCLinkedList<CPostgresConnectionPoolEntry> mp_ConnectionPool; // Checkouts borrow pointers to entries, which remain until actor destruction.
+		DMibActorEntriesOf(mp_ConnectionPool) DMibListLinkDS_List(CPostgresConnectionPoolEntry, m_FreeLink) mp_FreeConnectionPoolEntries;
 		NContainer::TCLinkedList<NConcurrency::TCPromise<void>> mp_ConnectionPoolWaiters;
 		NStorage::TCSharedPointer<CPostgresPreparedSelectCache> mp_pPreparedSelectCache;
 		NStorage::TCSharedPointer<CPostgresPreparedInsertCache> mp_pPreparedInsertCache;
@@ -266,15 +266,15 @@ namespace NMib::NSQL::NPrivate
 		NException::CExceptionPointer fp_CheckUsableInSequence();
 		NConcurrency::TCFuture<NStr::CStr> fp_CreateSavepoint(NPrivate::CSqlSavepointStack::EKind _Kind);
 		CPostgresPreparedSelectCacheEntry fp_GetPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
-		NConcurrency::TCFuture<void> fp_WarmPreparedSelect(CSqlSelectOperationDescription const *_pDescription);
-		CPostgresPreparedInsertCacheEntry fp_GetPreparedInsert(CSqlInsertOperationDescription const *_pDescription);
-		NConcurrency::TCFuture<void> fp_WarmPreparedInsert(CSqlInsertOperationDescription const *_pDescription);
+		NConcurrency::TCFuture<void> fp_WarmPreparedSelect(DMibStaticStorage CSqlSelectOperationDescription const *_pDescription);
+		CPostgresPreparedInsertCacheEntry fp_GetPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
+		NConcurrency::TCFuture<void> fp_WarmPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
 		CPostgresPreparedUpdateCacheEntry fp_GetPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription);
-		auto fp_WarmPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes) -> NConcurrency::TCFuture<void>;
+		auto fp_WarmPreparedUpdate(DMibStaticStorage CSqlUpdateOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes) -> NConcurrency::TCFuture<void>;
 		CPostgresPreparedDeleteCacheEntry fp_GetPreparedDelete(CSqlDeleteOperationDescription const *_pDescription);
-		auto fp_WarmPreparedDelete(CSqlDeleteOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes) -> NConcurrency::TCFuture<void>;
+		auto fp_WarmPreparedDelete(DMibStaticStorage CSqlDeleteOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes) -> NConcurrency::TCFuture<void>;
 		CPostgresPreparedUpsertCacheEntry fp_GetPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);
-		NConcurrency::TCFuture<void> fp_WarmPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);
+		NConcurrency::TCFuture<void> fp_WarmPreparedUpsert(DMibStaticStorage CSqlUpsertOperationDescription const *_pDescription);
 
 		bool mp_bReadOnly = false;
 		CSqlTransactionSettings mp_TransactionSettings;

@@ -115,13 +115,13 @@ namespace NMib::NSQL
 		constexpr ESqlValueType f_GetType(umint _iParameter) const;
 
 		CSqlQueryID m_QueryID;
-		ESqlValueType const *m_pTypes = nullptr;
+		DMibStaticStorage ESqlValueType const *m_pTypes = nullptr; // A static array of the types, mc_Types of TCSqlParameterTypes
 		umint m_nTypes = 0;
 	};
 
 	struct CSqlSelectOperationDescription
 	{
-		ICSqlPreparedSelectStatement const *m_pStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedSelectStatement const *m_pStatement = nullptr; // A template's reference parameter, the statement object in static storage
 		CSqlQueryID m_QueryID;
 		CSqlParameterTypesDescription m_ParameterTypes;
 	};
@@ -184,7 +184,7 @@ namespace NMib::NSQL
 		bool m_bExpression = false;
 		umint m_iParameter = 0;
 		umint m_nParameters = 1;
-		ICSqlPreparedSelectStatement const *m_pSubqueryStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedSelectStatement const *m_pSubqueryStatement = nullptr; // A template's reference parameter, the statement object in static storage
 		NContainer::TCVector<CSqlPredicateDescription> m_Children;
 	};
 
@@ -231,7 +231,7 @@ namespace NMib::NSQL
 	struct CSqlSetOperationDescription
 	{
 		ESqlSetOperationType m_Type = ESqlSetOperationType::mc_Union;
-		ICSqlPreparedSelectStatement const *m_pStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedSelectStatement const *m_pStatement = nullptr; // A template's reference parameter, the statement object in static storage
 	};
 
 	struct CSqlJoinDescription
@@ -306,7 +306,7 @@ namespace NMib::NSQL
 
 	struct CSqlInsertOperationDescription
 	{
-		ICSqlPreparedInsertStatement const *m_pStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedInsertStatement const *m_pStatement = nullptr; // A template's reference parameter, the statement object in static storage
 		CSqlQueryID m_QueryID;
 	};
 
@@ -316,19 +316,19 @@ namespace NMib::NSQL
 
 	struct CSqlUpdateOperationDescription
 	{
-		ICSqlPreparedUpdateStatement const *m_pStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedUpdateStatement const *m_pStatement = nullptr; // A template's reference parameter, the statement object in static storage
 		CSqlQueryID m_QueryID;
 	};
 
 	struct CSqlDeleteOperationDescription
 	{
-		ICSqlPreparedDeleteStatement const *m_pStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedDeleteStatement const *m_pStatement = nullptr; // A template's reference parameter, the statement object in static storage
 		CSqlQueryID m_QueryID;
 	};
 
 	struct CSqlUpsertOperationDescription
 	{
-		ICSqlPreparedUpsertStatement const *m_pStatement = nullptr;
+		DMibStaticStorage ICSqlPreparedUpsertStatement const *m_pStatement = nullptr; // A template's reference parameter, the statement object in static storage
 		CSqlQueryID m_QueryID;
 	};
 
@@ -384,7 +384,7 @@ namespace NMib::NSQL
 
 	struct CSqlInsertOperation
 	{
-		CSqlInsertOperationDescription const *m_pDescription = nullptr; // Ad hoc inserts may omit this. Backends cache non-null descriptions by address, so they need static storage.
+		DMibStaticStorage CSqlInsertOperationDescription const *m_pDescription = nullptr; // Ad hoc inserts may omit this. Backends cache non-null descriptions by address, so they need static storage.
 		NStr::CStr m_TableName;
 		NContainer::TCVector<CSqlColumnValue> m_Values;
 		NStr::CStr m_ReturningColumnName;
@@ -397,13 +397,13 @@ namespace NMib::NSQL
 
 	struct CSqlBulkInsertOperation
 	{
-		CSqlInsertOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
+		DMibStaticStorage CSqlInsertOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
 		NConcurrency::TCAsyncGenerator<CSqlBulkInsertRowBatch> m_RowBatches;
 	};
 
 	struct CSqlSelectOperation
 	{
-		CSqlSelectOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
+		DMibStaticStorage CSqlSelectOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
 		NContainer::TCVector<CSqlValue> m_Parameters;
 		umint m_nRowsPerBatch = 0;
 		umint m_nResultRowLimit = 0;
@@ -412,7 +412,7 @@ namespace NMib::NSQL
 
 	struct CSqlUpdateOperation
 	{
-		CSqlUpdateOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
+		DMibStaticStorage CSqlUpdateOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
 		NContainer::TCVector<CSqlValue> m_Values;
 		NStr::CStr m_ReturningColumnName;
 		ESqlValueType m_ReturningValueType = ESqlValueType::mc_Null;
@@ -421,7 +421,7 @@ namespace NMib::NSQL
 
 	struct CSqlDeleteOperation
 	{
-		CSqlDeleteOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
+		DMibStaticStorage CSqlDeleteOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
 		NContainer::TCVector<CSqlValue> m_Values;
 		NStr::CStr m_ReturningColumnName;
 		ESqlValueType m_ReturningValueType = ESqlValueType::mc_Null;
@@ -430,7 +430,7 @@ namespace NMib::NSQL
 
 	struct CSqlUpsertOperation
 	{
-		CSqlUpsertOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
+		DMibStaticStorage CSqlUpsertOperationDescription const *m_pDescription = nullptr; // Required. Backends cache descriptions by address, so the description needs static storage.
 		NContainer::TCVector<CSqlColumnValue> m_Values;
 		NStr::CStr m_ReturningColumnName;
 		ESqlValueType m_ReturningValueType = ESqlValueType::mc_Null;
@@ -1678,11 +1678,11 @@ namespace NMib::NSQL
 		NConcurrency::TCFuture<CTransaction> f_BeginTransaction(CSqlTransactionSettings _Settings = {});
 		NConcurrency::TCFuture<CTransaction> f_BeginReadTransaction(CSqlTransactionSettings _Settings = {});
 		template <typename tf_FFunction>
-		auto f_WithTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>
+		DMibKeepsGivenFunction auto f_WithTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>
 			requires (!NPrivate::cSqlTransactionRowStream<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>)
 		;
 		template <typename tf_FFunction>
-		auto f_WithReadTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>
+		DMibKeepsGivenFunction auto f_WithReadTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>
 			requires (!NPrivate::cSqlTransactionRowStream<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>)
 		;
 
@@ -1750,11 +1750,11 @@ namespace NMib::NSQL
 			-> NConcurrency::TCFuture<CTransaction>
 		;
 		template <typename tf_FFunction>
-		static auto fsp_WithTransaction(NConcurrency::TCActor<ICSqlDatabaseBackendActor> _Backend, uint32 _nPipelineLength, tf_FFunction _fFunction)
+		static auto fsp_WithTransaction(NConcurrency::TCActor<ICSqlDatabaseBackendActor> _Backend, uint32 _nPipelineLength, DMibKeepsGivenFunction tf_FFunction _fFunction)
 			-> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>
 		;
 		template <typename tf_FFunction>
-		static auto fsp_WithReadTransaction(NConcurrency::TCActor<ICSqlDatabaseBackendActor> _Backend, uint32 _nPipelineLength, tf_FFunction _fFunction)
+		static auto fsp_WithReadTransaction(NConcurrency::TCActor<ICSqlDatabaseBackendActor> _Backend, uint32 _nPipelineLength, DMibKeepsGivenFunction tf_FFunction _fFunction)
 			-> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CTransaction *>(nullptr))))::CValue>
 		;
 
@@ -1931,7 +1931,7 @@ namespace NMib::NSQL
 		NConcurrency::TCFuture<void> f_ReleaseSavepoint(NStr::CStr _Name);
 		NConcurrency::TCFuture<void> f_RollbackToSavepoint(NStr::CStr _Name);
 		template <typename tf_FFunction>
-		auto f_WithTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CSqlTransaction *>(nullptr))))::CValue>
+		DMibKeepsGivenFunction auto f_WithTransaction(tf_FFunction _fFunction) -> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CSqlTransaction *>(nullptr))))::CValue>
 			requires (!NPrivate::cSqlTransactionRowStream<typename decltype(_fFunction(fg_Move(*static_cast<CSqlTransaction *>(nullptr))))::CValue>)
 		;
 
@@ -1941,7 +1941,7 @@ namespace NMib::NSQL
 		friend struct CSqlDatabaseClient;
 
 		template <typename tf_FFunction>
-		static auto fsp_WithTransaction(CSqlTransaction _Transaction, tf_FFunction _fFunction)
+		DMibKeepsGivenFunction static auto fsp_WithTransaction(CSqlTransaction _Transaction, tf_FFunction _fFunction)
 			-> NConcurrency::TCFuture<typename decltype(_fFunction(fg_Move(*static_cast<CSqlTransaction *>(nullptr))))::CValue>
 		;
 		NConcurrency::TCFuture<NStr::CStr> fp_CreateScopeSavepoint();
