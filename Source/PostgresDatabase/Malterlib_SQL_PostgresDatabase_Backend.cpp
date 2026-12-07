@@ -3818,6 +3818,7 @@ namespace NMib::NSQL::NPrivate
 	{
 		return NConcurrency::g_ActorSubscription / [this, pEntry = _pEntry, pState = _pState]() -> NConcurrency::TCFuture<void>
 			{
+				// NOLINTNEXTLINE(malterlib-coroutine-actor-reference): Runs only as a call on this actor while it exists, and the pool never loses entries
 				if (pState && pState->m_bReusable && pEntry->m_bConnected)
 				{
 					mp_FreeConnectionPoolEntries.f_InsertFirst(pEntry);
