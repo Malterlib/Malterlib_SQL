@@ -191,7 +191,7 @@ namespace NMib::NSQL::NPrivate
 		NContainer::TCVector<CSqlSchemaVersionDescription> mp_SchemaVersions;
 		NContainer::TCVector<CSqlSchemaMigrationDescription> mp_SchemaMigrations;
 		CPostgresDatabaseBackendSettings mp_Settings;
-		DMibActorEntries(Destroy) NContainer::TCLinkedList<CPostgresConnectionPoolEntry> mp_ConnectionPool; // Checkouts borrow pointers to entries, which remain until actor destruction.
+		DMibActorEntries() NContainer::TCLinkedList<CPostgresConnectionPoolEntry> mp_ConnectionPool; // Checkouts borrow pointers to entries, which remain until actor destruction.
 		DMibActorEntriesOf(mp_ConnectionPool) DMibListLinkDS_List(CPostgresConnectionPoolEntry, m_FreeLink) mp_FreeConnectionPoolEntries;
 		NContainer::TCLinkedList<NConcurrency::TCPromise<void>> mp_ConnectionPoolWaiters;
 		NStorage::TCSharedPointer<CPostgresPreparedSelectCache> mp_pPreparedSelectCache;
