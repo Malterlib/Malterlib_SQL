@@ -557,7 +557,7 @@ namespace NMib::NSQL
 	namespace NPrivate
 	{
 		bool fg_SqlIdentifiersEqualIgnoringAsciiCase(NStr::CStr const &_Left, NStr::CStr const &_Right);
-		bool fg_SqlTextMentionsSqliteColumn(NStr::CStr const &_Sql, NStr::CStr const &_Identifier, bool _bFromFirstParenthesis = false);
+		bool fg_SqlTextMayMentionSqliteColumn(NStr::CStr const &_Sql, NStr::CStr const &_Identifier, bool _bFromFirstParenthesis = false);
 		bool fg_SqlTextHasIdentifierToken(NStr::CStr const &_Sql, NStr::CStr const &_Identifier);
 		bool fg_SqlTextMentionsPostgresColumn(NStr::CStr const &_Sql, NStr::CStr const &_ColumnName);
 		NStr::CStr fg_SqlTextRenameIdentifier(NStr::CStr const &_Sql, NStr::CStr const &_OldName, NStr::CStr const &_NewName);
@@ -565,6 +565,7 @@ namespace NMib::NSQL
 		aint fg_PostgresForeignKeyFindReferences(NStr::CStr const &_Definition);
 		NStr::CStr fg_PostgresForeignKeyRenameColumn(NStr::CStr const &_Definition, NStr::CStr const &_OldName, NStr::CStr const &_NewName);
 		NStr::CStr fg_PostgresForeignKeyRenameReferencedTable(NStr::CStr const &_Definition, NStr::CStr const &_NewName);
+		NStr::CStr fg_PostgresForeignKeyRemoveReferencedTable(NStr::CStr const &_Definition);
 
 		template <typename t_CType, bool t_bEnum = NTraits::cIsEnum<t_CType>>
 		struct TCSqlTypeTraits_Default

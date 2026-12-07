@@ -969,6 +969,7 @@ namespace NMib::NSQL::NPrivate
 			fg_PostgresAppendQuotedIdentifier(_Appender, _Predicate.m_ColumnName);
 			_Appender += " LIKE ";
 			fg_PostgresAppendParameterIndex(_Appender, _iParameterOffset + _Predicate.m_iParameter);
+			_Appender += " ESCAPE '\\'";
 			break;
 		case ESqlPredicateType::mc_IsNull:
 			fg_PostgresAppendQuotedIdentifier(_Appender, _Predicate.m_ColumnName);

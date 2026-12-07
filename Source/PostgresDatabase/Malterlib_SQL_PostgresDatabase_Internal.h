@@ -105,11 +105,13 @@ namespace NMib::NSQL::NPrivate
 	struct CPostgresConnectionCheckoutState
 	{
 		bool m_bReusable = false;
+		bool m_bSessionStateChanged = false; // Raw SQL ran, so the session can hold settings, temporary objects or statements that a failed release discards.
 	};
 
 	struct CPostgresConnectionCheckout
 	{
 		void f_MarkReusable(bool _bReusable = true);
+		void f_MarkSessionStateChanged();
 
 		NConcurrency::TCActor<CPostgresClientActor> m_Client;
 		CPostgresPreparedSelectCache *m_pPreparedSelectCache = nullptr;
@@ -133,6 +135,7 @@ namespace NMib::NSQL::NPrivate
 		CPostgresPreparedUpsertCache m_PreparedUpsertCache;
 		uint64 m_ConnectionGeneration = 0; // Distinguishes a current connection loss from a late notification for an earlier connection.
 		uint64 m_SchemaGeneration = 0;     // Identifies the schema generation used to prepare the session's statements.
+		uint64 m_nStatementMismatches = 0; // The client's count of stale statement errors when the cached statements last matched the session.
 		bool m_bConnected = false;
 	};
 
@@ -205,8 +208,8 @@ namespace NMib::NSQL::NPrivate
 	struct CPostgresTransactionServerState
 	{
 		bool m_bEnded = false;                // This handle's transaction ended even if the session started another with AND CHAIN.
-		bool m_bStatementsDropped = false;    // Dropped or stale statements prevent the connection from returning to the pool.
-		bool m_bDisconnected = false;         // A closed connection ends the transaction and cannot return to the pool.
+		bool m_bStatementsDropped = false;    // Dropped or stale statements leave the release to drop the cached statements.
+		bool m_bDisconnected = false;         // A closed connection ends the transaction, and its release connects again.
 		bool m_bPreparedCachesStale = false;  // Remains set until the transaction clears its caches after statements are dropped.
 		bool m_bRawSqlAttempted = false;      // Even failed raw SQL can leave session state that needs resetting while preserving prepared statements.
 		bool m_bReadOnly = false;             // Records the initial mode because raw SQL can change the server's mode.

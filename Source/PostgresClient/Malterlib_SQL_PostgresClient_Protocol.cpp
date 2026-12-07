@@ -262,9 +262,12 @@ namespace NMib::NSQL
 				_Stream << Byte;
 		}
 
+		// JSONB stores numbers as numeric, which keeps the scale of the text it parses. The generator writes whole-number floats with trailing zeros in
+		// exponent form, such as 1e5, which has no fraction, so JSONB returns them as integers. Values outside int64 still read back as floats.
+		// Readers of jsonb accept either type for a number.
 		void fg_PostgresWriteSizedJsonb(CPostgresWriteStream &_Stream, NEncoding::CJsonSorted const &_Json)
 		{
-			NStr::CStr Text = _Json.f_ToString(nullptr);
+			NStr::CStr Text = _Json.f_ToString(nullptr, NEncoding::EJsonDialectFlag_HighPrecisionFloat);
 			_Stream << uint32(Text.f_GetLen() + 1);
 			_Stream << uint8(1);
 			_Stream.f_FeedBytes(Text.f_GetStr(), Text.f_GetLen());
@@ -360,7 +363,7 @@ namespace NMib::NSQL
 
 		void fg_PostgresWriteBinaryValue(CPostgresWriteStream &_Stream, NEncoding::CJsonOrdered const &_Value)
 		{
-			fg_PostgresWriteSizedString(_Stream, _Value.f_ToString(nullptr));
+			fg_PostgresWriteSizedString(_Stream, _Value.f_ToString(nullptr, NEncoding::EJsonDialectFlag_HighPrecisionFloat));
 		}
 
 		void fg_PostgresWriteBinaryValue(CPostgresWriteStream &_Stream, NEncoding::CJsonSorted const &_Value)

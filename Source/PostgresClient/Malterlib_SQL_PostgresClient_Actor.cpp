@@ -116,6 +116,7 @@ namespace NMib::NSQL
 		uint64 m_nStatementDrops = 0;                                                         // Counts tags that can drop statements, even if the session had none.
 		uint64 m_nTransactionEndTags = 0;
 		uint64 m_nResetTags = 0;
+		uint64 m_nStatementMismatches = 0;
 		uint64 m_NextPreparedStatementID = 0;
 		uint64 m_nCloses = 0;                                                                 // A call to f_Close invalidates any f_Connect still in progress.
 		uint64 m_iConnection = 0;                                                             // Deliveries from the socket of an earlier connection are ignored.
@@ -349,6 +350,14 @@ namespace NMib::NSQL
 
 		if (_Settings.m_Database.f_IsEmpty())
 			co_return DMibErrorInstance("PostgreSQL database is required");
+
+		// Timers need a period of at least a millisecond, and an interval of zero or less turns the keepalive off.
+		if (_Settings.m_KeepAliveInterval > 0.0 && _Settings.m_KeepAliveInterval < 0.001)
+			co_return DMibErrorInstance("PostgreSQL keepalive interval must be at least one millisecond, or zero to turn it off");
+
+		// The socket checks its timeout with a timer of half the timeout, and a timeout of zero turns it off.
+		if (_Settings.m_SocketTimeout != 0.0 && !(_Settings.m_SocketTimeout >= 0.002))
+			co_return DMibErrorInstance("PostgreSQL socket timeout must be at least two milliseconds, or zero to turn it off");
 
 		if (Internal.m_ClientActor)
 			co_await fg_Move(Internal.m_ClientActor).f_Destroy();
@@ -686,22 +695,28 @@ namespace NMib::NSQL
 			{
 				if (_Settings.m_KeepAliveInterval > 0.0)
 				{
+					// The registration completes after this call returns, so a close or a reconnect can come first. The timer belongs to this connection only:
+					// a subscription that arrives after the connection ended is dropped, and the timer of an earlier connection does nothing.
 					NConcurrency::TCActor<CPostgresClientActor> ThisActor = NConcurrency::fg_ThisActor(this);
 					NConcurrency::fg_RegisterTimer
 						(
 							_Settings.m_KeepAliveInterval
-							, [this]() -> NConcurrency::TCFuture<void>
+							, [this, iConnection]() -> NConcurrency::TCFuture<void>
 							{
+								if (mp_pInternal->m_iConnection != iConnection)
+									co_return {};
+
 								co_await fp_KeepAlive();
 
 								co_return {};
 							}
 							, ThisActor
 						)
-						> [this](NConcurrency::TCAsyncResult<NConcurrency::CActorSubscription> &&_Subscription)
+						> [this, iConnection](NConcurrency::TCAsyncResult<NConcurrency::CActorSubscription> &&_Subscription)
 						{
-							if (_Subscription)
-								mp_pInternal->m_KeepAliveTimerSubscription = fg_Move(*_Subscription);
+							auto &Internal = *mp_pInternal;
+							if (_Subscription && Internal.m_iConnection == iConnection && !Internal.m_bClosed)
+								Internal.m_KeepAliveTimerSubscription = fg_Move(*_Subscription);
 						}
 					;
 				}
@@ -2493,6 +2508,27 @@ namespace NMib::NSQL
 		;
 	}
 
+	// Waits for the command in progress, so an abandoned row stream has drained its response before the state is read.
+	NConcurrency::TCFuture<CPostgresSessionState> CPostgresClientActor::f_GetSessionState()
+	{
+		auto &Internal = *mp_pInternal;
+
+		if (!co_await Internal.f_WaitForProtocolCommand())
+			co_return CPostgresSessionState{.m_nStatementMismatches = Internal.m_nStatementMismatches};
+
+		CPostgresSessionState State;
+		State.m_nStatementMismatches = Internal.m_nStatementMismatches;
+		if (Internal.m_bTransactionFailed)
+			State.m_ReadyStatus = EPostgresReadyForQueryStatus::mc_FailedTransaction;
+		else if (Internal.m_bInTransaction)
+			State.m_ReadyStatus = EPostgresReadyForQueryStatus::mc_InTransaction;
+		State.m_bConnected = Internal.m_Socket && !Internal.m_bClosed;
+
+		Internal.f_EndProtocolCommand();
+
+		co_return State;
+	}
+
 	NConcurrency::TCFuture<void> CPostgresClientActor::fp_Destroy()
 	{
 		auto &Internal = *mp_pInternal;
@@ -2744,8 +2780,20 @@ namespace NMib::NSQL
 		;
 	}
 
+	// Every response loop consumes its messages here, so this is where an ErrorResponse that shows a statement cached by name to be stale is counted.
 	void CPostgresClientActor::fp_ConsumeBackendMessage(CBackendMessageRef const &_Ref)
 	{
-		mp_pInternal->m_ReceiveBuffer.f_RemoveFront(_Ref.m_TotalLength);
+		auto &Internal = *mp_pInternal;
+
+		if (_Ref.m_Type == 'E')
+		{
+			CPostgresReadStream Stream;
+			Stream.f_OpenRead(Internal.m_ReceiveBuffer, _Ref.m_PayloadOffset, _Ref.m_PayloadLength);
+			auto Error = fg_PostgresDecodeErrorResponse(Stream);
+			if (Error && (Error->m_Code == "0A000" || Error->m_Code == "26000" || Error->m_Code == "42P05"))
+				++Internal.m_nStatementMismatches;
+		}
+
+		Internal.m_ReceiveBuffer.f_RemoveFront(_Ref.m_TotalLength);
 	}
 }

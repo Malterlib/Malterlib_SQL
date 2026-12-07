@@ -293,6 +293,30 @@ namespace NMib::NSQL::NPrivate
 			return _Char == ' ' || _Char == '\t' || _Char == '\n' || _Char == '\r';
 		}
 
+		// Returns where the text before _iEnd ends once whitespace and block comments are skipped. A line comment isn't skipped, so the token that it
+		// hides counts as the previous one.
+		aint fg_SqlPreviousTokenEnd(ch8 const *_pSql, aint _iEnd)
+		{
+			aint iEnd = _iEnd;
+			for (;;)
+			{
+				while (iEnd > 0 && fg_IsSqlSpace(_pSql[iEnd - 1]))
+					--iEnd;
+
+				if (iEnd < 4 || _pSql[iEnd - 1] != '/' || _pSql[iEnd - 2] != '*')
+					return iEnd;
+
+				aint iOpen = iEnd - 2;
+				while (iOpen >= 2 && !(_pSql[iOpen - 2] == '/' && _pSql[iOpen - 1] == '*'))
+					--iOpen;
+
+				if (iOpen < 2)
+					return iEnd;
+
+				iEnd = iOpen - 2;
+			}
+		}
+
 		bool fg_IsInUpdateOfList(ch8 const *_pSql, aint _iPrevious)
 		{
 			aint iPrevious = _iPrevious;
@@ -352,15 +376,14 @@ namespace NMib::NSQL::NPrivate
 			return NStr::CStr(_pSql + iPrevious, iUpdateEnd - iPrevious).f_CmpNoCase("update") == 0;
 		}
 
-		// Classifies likely column references from neighboring tokens without parsing SQL or resolving names.
-		bool fg_IsColumnReference(NStr::CStr const &_Sql, aint _iStart, aint _iEnd, bool _bQuoted, bool _bPostgres)
+		// Classifies likely column references from neighboring tokens without parsing SQL or resolving names. _bKeywordsAreColumns counts an unquoted keyword
+		// as a column, as SQLite reads many of them where it expects a name.
+		bool fg_IsColumnReference(NStr::CStr const &_Sql, aint _iStart, aint _iEnd, bool _bQuoted, bool _bPostgres, bool _bKeywordsAreColumns = false)
 		{
 			ch8 const *pSql = _Sql.f_GetStr();
 			aint Length = _Sql.f_GetLen();
 
-			aint iPrevious = _iStart;
-			while (iPrevious > 0 && fg_IsSqlSpace(pSql[iPrevious - 1]))
-				--iPrevious;
+			aint iPrevious = fg_SqlPreviousTokenEnd(pSql, _iStart);
 			if (iPrevious >= 2 && pSql[iPrevious - 1] == ':' && pSql[iPrevious - 2] == ':')
 				return false;
 
@@ -416,7 +439,7 @@ namespace NMib::NSQL::NPrivate
 			}
 
 			// SQLite accepts some unquoted keywords as column names, but a token such as DESC in an index definition can be syntax.
-			if (!_bQuoted)
+			if (!_bQuoted && !_bKeywordsAreColumns)
 			{
 				NStr::CStr Token = fg_PostgresFoldIdentifier(NStr::CStr(pSql + _iStart, _iEnd - _iStart));
 				// SQLite reads a PostgreSQL keyword that is not one of its own, such as user, as a name.
@@ -451,8 +474,9 @@ namespace NMib::NSQL::NPrivate
 		}
 	}
 
-	// Matches likely column references using SQLite's ASCII-only case folding.
-	bool fg_SqlTextMentionsSqliteColumn(NStr::CStr const &_Sql, NStr::CStr const &_Identifier, bool _bFromFirstParenthesis)
+	// Matches likely column references using SQLite's ASCII-only case folding. Unquoted keywords that name the column, such as offset, count as references, so
+	// syntax such as DESC can match too.
+	bool fg_SqlTextMayMentionSqliteColumn(NStr::CStr const &_Sql, NStr::CStr const &_Identifier, bool _bFromFirstParenthesis)
 	{
 		bool bMentions = false;
 		fg_ForEachIdentifier
@@ -462,7 +486,7 @@ namespace NMib::NSQL::NPrivate
 				, _bFromFirstParenthesis
 				, [&](aint _iStart, aint _iEnd, NStr::CStr const &_Name, bool _bQuoted)
 				{
-					if (fg_SqlIdentifiersEqualIgnoringAsciiCase(_Name, _Identifier) && fg_IsColumnReference(_Sql, _iStart, _iEnd, _bQuoted, false))
+					if (fg_SqlIdentifiersEqualIgnoringAsciiCase(_Name, _Identifier) && fg_IsColumnReference(_Sql, _iStart, _iEnd, _bQuoted, false, true))
 						bMentions = true;
 				}
 			)
@@ -557,7 +581,9 @@ namespace NMib::NSQL::NPrivate
 						else if (fg_PostgresFoldIdentifier(_Name) != fg_PostgresFoldIdentifier(_OldName))
 							return;
 
-						if (!fg_IsColumnReference(_Sql, _iStart, _iEnd, _bQuoted, _bPostgres))
+						// SQLite reads an unquoted keyword such as offset as the column it names, and its column rename rewrites it. Matching one that is
+						// syntax only leaves planned text that differs from the live table, which the migration then refuses.
+						if (!fg_IsColumnReference(_Sql, _iStart, _iEnd, _bQuoted, _bPostgres, !_bPostgres))
 							return;
 
 						Appender += NStr::CStr(_Sql.f_GetStr() + iCopied, _iStart - iCopied);
@@ -721,6 +747,31 @@ namespace NMib::NSQL::NPrivate
 		Result += NStr::CStr(pDefinition + iTableEnd, DefinitionLength - iTableEnd);
 
 		return Result;
+	}
+
+	// Removes the referenced table and its schema qualifier from a pg_get_constraintdef definition, which leaves the rest of the definition to compare. The
+	// table name ends at the first unquoted '('.
+	NStr::CStr fg_PostgresForeignKeyRemoveReferencedTable(NStr::CStr const &_Definition)
+	{
+		aint iReferences = fg_PostgresForeignKeyFindReferences(_Definition);
+		if (iReferences < 0)
+			return _Definition;
+
+		ch8 const *pDefinition = _Definition.f_GetStr();
+		aint DefinitionLength = _Definition.f_GetLen();
+		aint iTableStart = iReferences + aint(sizeof(" REFERENCES ") - 1);
+		aint iTableEnd = iTableStart;
+		bool bQuoted = false;
+		for (; iTableEnd < DefinitionLength; ++iTableEnd)
+		{
+			ch8 Character = pDefinition[iTableEnd];
+			if (Character == '"')
+				bQuoted = !bQuoted;
+			else if (!bQuoted && Character == '(')
+				break;
+		}
+
+		return _Definition.f_Left(umint(iTableStart)) + NStr::CStr(pDefinition + iTableEnd, DefinitionLength - iTableEnd);
 	}
 }
 

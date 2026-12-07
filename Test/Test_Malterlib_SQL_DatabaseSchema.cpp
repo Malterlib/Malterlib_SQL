@@ -79,6 +79,16 @@ namespace
 		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_RebuildThenRenameSchemaVersions, &_CurrentVersionID);
 	}
 
+	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanSqliteRenamedTableMigration(NStr::CStr _CurrentVersionID)
+	{
+		co_return co_await fg_SqlitePlanSchemaMigration(NDatabaseBackend::gc_RebuildThenRenameTableAndColumnSchemaVersions, &_CurrentVersionID);
+	}
+
+	NConcurrency::TCFuture<CSqlSchemaMigrationPlan> fg_PlanPostgresRenamedTableMigration(NStr::CStr _CurrentVersionID)
+	{
+		co_return co_await fg_PostgresPlanSchemaMigration(NDatabaseBackend::gc_RebuildThenRenameTableAndColumnSchemaVersions, &_CurrentVersionID);
+	}
+
 	constexpr auto gc_pDatabaseValidationError = fg_SqlValidateDatabase(gc_Database);
 	static_assert(gc_pDatabaseValidationError == nullptr, CConstExprSubStr(gc_pDatabaseValidationError));
 
@@ -709,6 +719,19 @@ namespace
 			auto PostgresPlan = co_await fg_PlanPostgresMigration("rename_0001").f_Wrap();
 			DMibExpect(bool(PostgresPlan), ==, false);
 
+			{
+				DMibTestPath("Table renamed after the rebuild");
+				auto SqliteRenamedTablePlan = co_await fg_PlanSqliteRenamedTableMigration("rename_0001").f_Wrap();
+				DMibExpect(bool(SqliteRenamedTablePlan), ==, false);
+				if (!SqliteRenamedTablePlan)
+					DMibExpect(SqliteRenamedTablePlan.f_GetExceptionStr().f_Find("order the rename first") >= aint(0), ==, true);
+
+				auto PostgresRenamedTablePlan = co_await fg_PlanPostgresRenamedTableMigration("rename_0001").f_Wrap();
+				DMibExpect(bool(PostgresRenamedTablePlan), ==, false);
+				if (!PostgresRenamedTablePlan)
+					DMibExpect(PostgresRenamedTablePlan.f_GetExceptionStr().f_Find("order the rename first") >= aint(0), ==, true);
+			}
+
 			co_return {};
 		};
 
@@ -870,21 +893,20 @@ namespace
 			DMibExpect(fg_SqlTextRenameIdentifier("CAST(text AS text)", "text", "body"), ==, CStr("CAST(body AS text)"));
 			DMibExpect(fg_SqlTextRenameIdentifier("precision::double precision", "precision", "amount"), ==, CStr("amount::double precision"));
 			DMibExpect(fg_SqlTextRenameIdentifier("amount /* outer /* inner */ amount */ + 1", "amount", "total"), ==, CStr("total /* outer /* inner */ amount */ + 1"));
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE UNIQUE INDEX i ON t(name COLLATE NOCASE)", "nocase", true), ==, false);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE UNIQUE INDEX i ON t(name COLLATE NOCASE)", "nocase", true), ==, false);
 			DMibExpect(NMib::NSQL::NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase("Name", "nAME"), ==, true);
 			DMibExpect(NMib::NSQL::NPrivate::fg_SqlIdentifiersEqualIgnoringAsciiCase("\xC3\x84", "\xC3\xA4"), ==, false);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("\xC3\x84 > 0", "\xC3\xA4"), ==, false);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("\xC3\x84 > 0", "\xC3\xA4"), ==, false);
 			DMibExpect(fg_SqlTextRenameIdentifier("\"lower\"(\"lower\")", "lower", "value"), ==, CStr("\"lower\"(\"value\")"));
 			DMibExpect(fg_SqlTextRenameIdentifier("\"date\" - DATE '2000-01-01'", "date", "created_on"), ==, CStr("\"created_on\" - DATE '2000-01-01'"));
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE INDEX i ON t(lower(email))", "lower", true), ==, false);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE UNIQUE INDEX i ON t(length /* count characters */ (title))", "length", true), ==, false);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE UNIQUE INDEX i ON t(length -- count characters\n(title))", "length", true), ==, false);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE UNIQUE INDEX i ON t(value DESC)", "desc", true), ==, false);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT NEW.last; END", "last"), ==, true);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER UPDATE OF ignore ON x BEGIN SELECT 1; END", "ignore"), ==, true);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER UPDATE OF a, \"b\"\"c\", [d] , match ON x BEGIN SELECT 1; END", "match"), ==, true);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t BEFORE INSERT ON x BEGIN SELECT RAISE(IGNORE); END", "ignore"), ==, false);
-			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("CREATE TRIGGER t AFTER INSERT ON x BEGIN INSERT INTO y SELECT user FROM events; END", "user"), ==, true);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE INDEX i ON t(lower(email))", "lower", true), ==, false);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE UNIQUE INDEX i ON t(length /* count characters */ (title))", "length", true), ==, false);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE UNIQUE INDEX i ON t(length -- count characters\n(title))", "length", true), ==, false);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE UNIQUE INDEX i ON t(value DESC)", "desc", true), ==, true);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE TRIGGER t AFTER INSERT ON x BEGIN SELECT NEW.last; END", "last"), ==, true);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE TRIGGER t AFTER UPDATE OF ignore ON x BEGIN SELECT 1; END", "ignore"), ==, true);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE TRIGGER t AFTER UPDATE OF a, \"b\"\"c\", [d] , match ON x BEGIN SELECT 1; END", "match"), ==, true);
+			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("CREATE TRIGGER t AFTER INSERT ON x BEGIN INSERT INTO y SELECT user FROM events; END", "user"), ==, true);
 			DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsPostgresColumn("SELECT user FROM events", "user"), ==, false);
 			DMibExpect(fg_SqlTextRenameIdentifier("CASE WHEN \"end\" THEN 1 END", "end", "finish"), ==, CStr("CASE WHEN \"finish\" THEN 1 END"));
 			DMibExpect(fg_SqlTextRenameIdentifier("code || E'\\'code'", "code", "label"), ==, CStr("label || E'\\'code'"));
@@ -955,7 +977,7 @@ namespace
 				DMibExpect(RenamedToKeyword, ==, CStr("FOREIGN KEY (\"between\") REFERENCES parents(id)"));
 				DMibExpect(fg_PostgresForeignKeyRenameColumn(RenamedToKeyword, "between", "buyer_id"), ==, CStr("FOREIGN KEY (\"buyer_id\") REFERENCES parents(id)"));
 				DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsPostgresColumn("FOREIGN KEY (match)", "match"), ==, true);
-				DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMentionsSqliteColumn("name GLOB 'a*'", "glob"), ==, false);
+				DMibExpect(NMib::NSQL::NPrivate::fg_SqlTextMayMentionSqliteColumn("name GLOB 'a*'", "glob"), ==, false);
 			};
 		};
 
@@ -969,6 +991,8 @@ namespace
 			DMibExpect(fg_SqlTextRenameSqliteIdentifier("value > 0", "value", "indexed"), ==, CStr("\"indexed\" > 0"));
 			DMibExpect(fg_SqlTextRenameSqliteIdentifier("value > 0", "value", "order"), ==, CStr("\"order\" > 0"));
 			DMibExpect(fg_SqlTextRenameSqliteIdentifier("amount -- note\ramount + 1", "amount", "total"), ==, CStr("total -- note\ramount + 1"));
+			DMibExpect(fg_SqlTextRenameSqliteIdentifier("offset >= 0", "offset", "position"), ==, CStr("position >= 0"));
+			DMibExpect(fg_SqlTextRenameSqliteIdentifier("abs(OFFSET) * 2", "offset", "position"), ==, CStr("abs(position) * 2"));
 		};
 
 		DMibTestSuite("Migration SQL dry run") -> NConcurrency::TCFuture<void>

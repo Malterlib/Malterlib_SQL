@@ -877,6 +877,87 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		co_return {};
 	}
 
+	namespace
+	{
+		// Each case starts from the first version with a unique index that the schema doesn't declare.
+		auto fg_CreateUntrackedUniqueIndex
+			(
+				NConcurrency::TCActor<ICSqlDatabaseBackendActor> _ResetBackend
+				, NConcurrency::TCActor<ICSqlDatabaseBackendActor> _Backend
+				, NStr::CStr _CreateIndexSql
+			)
+			-> NConcurrency::TCFuture<void>
+		{
+			{
+				CSqlDatabaseClient Database(fg_Move(_ResetBackend));
+				co_await Database.f_Open();
+
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE IF EXISTS untracked_unique"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE IF EXISTS schema_migrations"));
+			}
+
+			CSqlDatabaseClient Database(fg_Move(_Backend));
+			co_await Database.f_Open();
+			co_await Database.f_ApplySchema();
+
+			co_await Database.template f_Insert<gc_InsertUntrackedUnique>(NStr::CStr("code"));
+			co_await Database.f_ExecuteRaw(fg_Move(_CreateIndexSql));
+
+			co_return {};
+		}
+	}
+
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseUntrackedUniqueIndex(FCreateBackend _fCreateBackend)
+	{
+		struct CCase
+		{
+			ch8 const *m_pName;
+			ICSqlSchemaVersions const *m_pSchemaVersions;
+			ch8 const *m_pCreateIndexSql;
+			bool m_bApplied;
+		};
+
+		static constexpr ch8 const *c_pFullIndexSql = "CREATE UNIQUE INDEX idx_untracked_unique_code ON untracked_unique (code)";
+		// The declared index enforces the key over every row, so it keeps rejecting what the partial index rejects.
+		static constexpr ch8 const *c_pPartialIndexSql = "CREATE UNIQUE INDEX idx_untracked_unique_code ON untracked_unique (code) WHERE code <> ''";
+
+		static constexpr CCase c_Cases[] =
+			{
+				{"Nonunique declaration is refused", &gc_UntrackedUniqueV2SchemaVersions<ESqlIndexFlag::mc_None>, c_pFullIndexSql, false}
+				, {"Nonunique declaration in a rebuild is refused", &gc_UntrackedUniqueRebuildV2SchemaVersions<ESqlIndexFlag::mc_None>, c_pFullIndexSql, false}
+				, {"Unique declaration keeps the index", &gc_UntrackedUniqueV2SchemaVersions<ESqlIndexFlag::mc_Unique>, c_pFullIndexSql, true}
+				, {"Unique declaration in a rebuild keeps the index", &gc_UntrackedUniqueRebuildV2SchemaVersions<ESqlIndexFlag::mc_Unique>, c_pFullIndexSql, true}
+				, {"Unique declaration replaces a partial index", &gc_UntrackedUniqueV2SchemaVersions<ESqlIndexFlag::mc_Unique>, c_pPartialIndexSql, true}
+				, {"Unique declaration in a rebuild replaces a partial index", &gc_UntrackedUniqueRebuildV2SchemaVersions<ESqlIndexFlag::mc_Unique>, c_pPartialIndexSql, true}
+			}
+		;
+
+		for (auto const &Case : c_Cases)
+		{
+			DMibTestPath(NStr::CStr(Case.m_pName));
+
+			co_await fg_CreateUntrackedUniqueIndex
+				(
+					_fCreateBackend(&gc_UntrackedUniqueV1SchemaVersions)
+					, _fCreateBackend(&gc_UntrackedUniqueV1SchemaVersions)
+					, NStr::CStr(Case.m_pCreateIndexSql)
+				)
+			;
+
+			CSqlDatabaseClient Database(_fCreateBackend(Case.m_pSchemaVersions));
+			co_await Database.f_Open();
+			auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, Case.m_bApplied);
+			if (!ApplyResult && !Case.m_bApplied)
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("would drop its uniqueness"), >=, aint(0));
+
+			auto DuplicateResult = co_await Database.template f_Insert<gc_InsertUntrackedUnique>(NStr::CStr("code")).f_Wrap();
+			DMibExpect(bool(DuplicateResult), ==, false);
+		}
+
+		co_return {};
+	}
+
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRemovedIndexes(FCreateBackend _fCreateBackend)
 	{
 		{
@@ -1178,6 +1259,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 					, "adopt_parent_codes"
 				}
 				, {"Primary key on another column", "CREATE TABLE adopt_existing (id INTEGER NOT NULL, value TEXT NOT NULL PRIMARY KEY)", nullptr, "PRIMARY KEY"}
+				, {"Column default", "CREATE TABLE adopt_existing (id INTEGER PRIMARY KEY, value TEXT NOT NULL DEFAULT 'queued')", nullptr, "'queued'"}
 				,
 				{
 					"Separately created unique index survives adoption"
@@ -1310,6 +1392,126 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 
 			auto StoredCount = co_await Database.f_QueryRaw(NStr::CStr("SELECT count(*) AS value FROM gen_col_test WHERE value_lower = 'stored'"));
 			DMibExpect(StoredCount.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+
+			co_return {};
+		};
+
+		DMibTestCategory("Generated column made ordinary under a kept unique index") -> NConcurrency::TCFuture<void>
+		{
+			{
+				CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColV1SchemaVersions));
+				co_await Database.f_Open();
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE IF EXISTS gen_col_test"));
+				co_await Database.f_ApplySchema();
+				co_await Database.f_ExecuteRaw(NStr::CStr("CREATE UNIQUE INDEX gen_col_test_value_lower ON gen_col_test (value_lower)"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (value) VALUES ('Alice')"));
+			}
+
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColMadeOrdinarySchemaVersions));
+			co_await Database.f_Open();
+
+			auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, false);
+			if (!ApplyResult)
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("stops generating") >= aint(0), ==, true);
+
+			auto DuplicateResult = co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (value) VALUES ('alice')")).f_Wrap();
+			DMibExpect(bool(DuplicateResult), ==, false);
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+
+			co_return {};
+		};
+
+		DMibTestCategory("Declared index that replaces an undeclared unique index keeps how its columns compare") -> NConcurrency::TCFuture<void>
+		{
+			{
+				CSqlDatabaseClient Database(_fCreateBackend(&gc_IndexRetypeV1SchemaVersions));
+				co_await Database.f_Open();
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE IF EXISTS index_retype"));
+				co_await Database.f_ApplySchema();
+				co_await Database.f_ExecuteRaw(NStr::CStr("CREATE UNIQUE INDEX index_retype_code ON index_retype (code)"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO index_retype (id, code) VALUES (1, 1)"));
+			}
+
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_IndexRetypeSchemaVersions));
+			co_await Database.f_Open();
+
+			auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, false);
+			if (!ApplyResult)
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("would change what the index enforces") >= aint(0), ==, true);
+
+			auto DuplicateResult = co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO index_retype (id, code) VALUES (2, 1)")).f_Wrap();
+			DMibExpect(bool(DuplicateResult), ==, false);
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE index_retype"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+
+			co_return {};
+		};
+
+		DMibTestCategory("Generated column expression change under a kept unique index") -> NConcurrency::TCFuture<void>
+		{
+			{
+				CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColV1SchemaVersions));
+				co_await Database.f_Open();
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE IF EXISTS gen_col_test"));
+				co_await Database.f_ApplySchema();
+				co_await Database.f_ExecuteRaw(NStr::CStr("CREATE UNIQUE INDEX gen_col_test_value_lower ON gen_col_test (value_lower)"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (value) VALUES ('Alice')"));
+			}
+
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColExpressionSchemaVersions));
+			co_await Database.f_Open();
+
+			auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, false);
+			if (!ApplyResult)
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("generates with another expression") >= aint(0), ==, true);
+
+			auto DuplicateResult = co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (value) VALUES ('alice')")).f_Wrap();
+			DMibExpect(bool(DuplicateResult), ==, false);
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+
+			co_return {};
+		};
+
+		DMibTestCategory("Generated column the schema declares as ordinary") -> NConcurrency::TCFuture<void>
+		{
+			{
+				CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColOrdinarySchemaVersions));
+				co_await Database.f_Open();
+				co_await Database.f_ApplySchema();
+
+				co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
+				co_await Database.f_ExecuteRaw
+					(
+						NStr::CStr("CREATE TABLE gen_col_test (id INTEGER PRIMARY KEY, value TEXT NOT NULL, value_lower TEXT GENERATED ALWAYS AS (lower(value)) STORED)")
+					)
+				;
+				co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO gen_col_test (id, value) VALUES (1, 'ABC')"));
+				co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
+			}
+
+			CSqlDatabaseClient Database(_fCreateBackend(&gc_GenColOrdinarySchemaVersions));
+			co_await Database.f_Open();
+
+			auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+			DMibExpect(bool(ApplyResult), ==, false);
+			if (!ApplyResult)
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("declares as ordinary") >= aint(0), ==, true);
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("UPDATE gen_col_test SET value = 'XYZ' WHERE id = 1"));
+			auto ValueLower = co_await Database.f_QueryRaw(NStr::CStr("SELECT value_lower AS value FROM gen_col_test WHERE id = 1"));
+			DMibAssert(ValueLower.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(ValueLower.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr("xyz"));
 
 			co_await Database.f_ExecuteRaw(NStr::CStr("DROP TABLE gen_col_test"));
 			co_await Database.f_ExecuteRaw(NStr::CStr("DELETE FROM schema_migrations"));
@@ -1453,6 +1655,36 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		co_return {};
 	}
 
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRebuildKeepsColumnDroppedAfterTableRename(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_DropLaterV1SchemaVersions));
+			co_await Version1Database.f_Open();
+			co_await Version1Database.f_ApplySchema();
+
+			co_await Version1Database.template f_Insert<gc_InsertDropLaterV1>
+				(
+					NStorage::TCOptional<NStr::CStr>(NStr::CStr("first-value"))
+					, NStorage::TCOptional<NStr::CStr>(NStr::CStr("second-value"))
+					, NStorage::TCOptional<NStr::CStr>()
+				)
+			;
+		}
+
+		CSqlDatabaseClient Version2Database(_fCreateBackend(&gc_RebuildRenameDropLaterSchemaVersions));
+		co_await Version2Database.f_Open();
+		co_await Version2Database.f_ApplySchema();
+
+		CSqlRawResult Rows = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT kept FROM drop_later_renamed"));
+		DMibAssert(Rows.m_Rows.f_GetLen(), ==, umint(1));
+		DMibExpect(Rows.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr("second-value"));
+
+		auto SecondResult = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT second FROM drop_later_renamed")).f_Wrap();
+		DMibExpect(bool(SecondResult), ==, false);
+
+		co_return {};
+	}
+
 	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRebuildOfTableRenamedAway(FCreateBackend _fCreateBackend)
 	{
 		{
@@ -1585,6 +1817,139 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			DMibAssert(Keys.m_Rows.f_GetLen(), ==, umint(2));
 			DMibExpect(Keys.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1))(ETestFlag_Aggregated);
 			DMibExpect(Keys.m_Rows[1].m_Values[0].f_GetAsType<int64>(), ==, int64(2))(ETestFlag_Aggregated);
+
+			co_return {};
+		};
+
+		co_return {};
+	}
+
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRebuildBeforeDropOfRedeclaredColumn(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_RebuildDropRedeclareV1SchemaVersions));
+			co_await Version1Database.f_Open();
+			co_await Version1Database.f_ApplySchema();
+
+			co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO rebuild_drop_redeclare (id, label) VALUES (1, NULL), (2, 'stale')"));
+		}
+
+		CSqlDatabaseClient Version2Database(_fCreateBackend(&gc_RebuildDropRedeclareV2SchemaVersions));
+		co_await Version2Database.f_Open();
+		co_await Version2Database.f_ApplySchema();
+
+		DMibTestCategory("A rebuild before the drop keeps the dropped column's definition") -> NConcurrency::TCFuture<void>
+		{
+			CSqlRawResult Labels = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT label FROM rebuild_drop_redeclare WHERE id = 1"));
+			DMibAssert(Labels.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(Labels.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr("fresh"))(ETestFlag_Aggregated);
+
+			auto NullResult = co_await Version2Database.f_ExecuteRaw(NStr::CStr("UPDATE rebuild_drop_redeclare SET label = NULL WHERE id = 1")).f_Wrap();
+			DMibExpect(bool(NullResult), ==, false)(ETestFlag_Aggregated);
+
+			auto StaleResult = co_await Version2Database.f_ExecuteRaw(NStr::CStr("UPDATE rebuild_drop_redeclare SET label = 'stale' WHERE id = 1")).f_Wrap();
+			DMibExpect(bool(StaleResult), ==, false)(ETestFlag_Aggregated);
+
+			co_return {};
+		};
+
+		co_return {};
+	}
+
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRebuildBeforeDropOfOmittedColumn(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_RebuildOmittedDropV1SchemaVersions));
+			co_await Version1Database.f_Open();
+			co_await Version1Database.f_ApplySchema();
+
+			co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO rebuild_omitted_drop (id, payload) VALUES (1, 'first'), (2, NULL)"));
+		}
+
+		CSqlDatabaseClient Version3Database(_fCreateBackend(&gc_RebuildOmittedDropV3SchemaVersions));
+		co_await Version3Database.f_Open();
+		auto ApplyResult = co_await Version3Database.f_ApplySchema().f_Wrap();
+		if (!ApplyResult)
+			DMibExpect(ApplyResult.f_GetExceptionStr(), ==, NStr::CStr());
+		DMibAssert(bool(ApplyResult), ==, true);
+
+		DMibTestCategory("A rebuild keeps a column that the previous version leaves out until the migration drops it") -> NConcurrency::TCFuture<void>
+		{
+			CSqlRawResult Summaries = co_await Version3Database.f_QueryRaw(NStr::CStr("SELECT summary FROM rebuild_omitted_drop WHERE id = 1"));
+			DMibAssert(Summaries.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(Summaries.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr("first"))(ETestFlag_Aggregated);
+
+			auto PayloadResult = co_await Version3Database.f_QueryRaw(NStr::CStr("SELECT payload FROM rebuild_omitted_drop")).f_Wrap();
+			DMibExpect(bool(PayloadResult), ==, false)(ETestFlag_Aggregated);
+
+			co_return {};
+		};
+
+		co_return {};
+	}
+
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseRebuildBeforeDropOfOmittedColumnAfterRename(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_RebuildOmittedDropV1SchemaVersions));
+			co_await Version1Database.f_Open();
+			co_await Version1Database.f_ApplySchema();
+
+			co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO rebuild_omitted_drop (id, payload) VALUES (1, 'first'), (2, NULL)"));
+		}
+
+		CSqlDatabaseClient Version3Database(_fCreateBackend(&gc_RebuildOmittedDropMovedV3SchemaVersions));
+		co_await Version3Database.f_Open();
+		auto ApplyResult = co_await Version3Database.f_ApplySchema().f_Wrap();
+		if (!ApplyResult)
+			DMibExpect(ApplyResult.f_GetExceptionStr(), ==, NStr::CStr());
+		DMibAssert(bool(ApplyResult), ==, true);
+
+		DMibTestCategory("A rebuild keeps a column that the previous version leaves out until the migration drops it under the table's new name") -> NConcurrency::TCFuture<void>
+		{
+			CSqlRawResult Summaries = co_await Version3Database.f_QueryRaw(NStr::CStr("SELECT summary FROM rebuild_omitted_drop_moved WHERE id = 1"));
+			DMibAssert(Summaries.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(Summaries.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr("first"))(ETestFlag_Aggregated);
+
+			auto PayloadResult = co_await Version3Database.f_QueryRaw(NStr::CStr("SELECT payload FROM rebuild_omitted_drop_moved")).f_Wrap();
+			DMibExpect(bool(PayloadResult), ==, false)(ETestFlag_Aggregated);
+
+			co_return {};
+		};
+
+		co_return {};
+	}
+
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseDropOmittedColumnWithChangedCheck(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient Version1Database(_fCreateBackend(&gc_DropOmittedCheckV1SchemaVersions));
+			co_await Version1Database.f_Open();
+			co_await Version1Database.f_ApplySchema();
+
+			co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO drop_omitted_check (name, note) VALUES ('first-name', 'note')"));
+		}
+
+		CSqlDatabaseClient Version3Database(_fCreateBackend(&gc_DropOmittedCheckV3SchemaVersions));
+		co_await Version3Database.f_Open();
+		auto ApplyResult = co_await Version3Database.f_ApplySchema().f_Wrap();
+		if (!ApplyResult)
+			DMibExpect(ApplyResult.f_GetExceptionStr(), ==, NStr::CStr());
+		DMibAssert(bool(ApplyResult), ==, true);
+
+		DMibTestCategory("A drop of a column that the previous version leaves out applies the target's CHECK") -> NConcurrency::TCFuture<void>
+		{
+			auto ShortResult = co_await Version3Database.template f_Insert<gc_InsertDropOmittedCheckV3>(NStr::CStr("abc")).f_Wrap();
+			DMibExpect(bool(ShortResult), ==, false)(ETestFlag_Aggregated);
+
+			co_await Version3Database.template f_Insert<gc_InsertDropOmittedCheckV3>(NStr::CStr("abcd"));
+
+			CSqlRawResult Names = co_await Version3Database.f_QueryRaw(NStr::CStr("SELECT name FROM drop_omitted_check ORDER BY id"));
+			DMibAssert(Names.m_Rows.f_GetLen(), ==, umint(2));
+			DMibExpect(Names.m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>(), ==, NStr::CStr("first-name"))(ETestFlag_Aggregated);
+
+			auto NoteResult = co_await Version3Database.f_QueryRaw(NStr::CStr("SELECT note FROM drop_omitted_check")).f_Wrap();
+			DMibExpect(bool(NoteResult), ==, false)(ETestFlag_Aggregated);
 
 			co_return {};
 		};
@@ -2111,10 +2476,29 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 		auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
 		DMibExpect(bool(ApplyResult), ==, false);
 		if (!ApplyResult)
-			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("history_gap_0002") >= aint(0), ==, true);
+			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("history_gap_0003") >= aint(0), ==, true);
 
 		umint nOriginal = co_await Database.template f_Count<gc_SelectRebuildVersion2ByToken>(NStr::CStr("history-gap-original"));
 		DMibExpect(nOriginal, ==, umint(1));
+
+		co_return {};
+	}
+
+	NConcurrency::TCFuture<void> fg_TestSqlDatabaseHistoryOrderValidation(FCreateBackend _fCreateBackend)
+	{
+		{
+			CSqlDatabaseClient AppliedDatabase(_fCreateBackend(&gc_HistoryOrderAppliedSchemaVersions));
+			co_await AppliedDatabase.f_Open();
+			co_await AppliedDatabase.f_ApplySchema();
+		}
+
+		CSqlDatabaseClient Database(_fCreateBackend(&gc_HistoryOrderSchemaVersions));
+		co_await Database.f_Open();
+
+		auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+		DMibExpect(bool(ApplyResult), ==, false);
+		if (!ApplyResult)
+			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("checksum mismatch") >= aint(0), ==, true);
 
 		co_return {};
 	}

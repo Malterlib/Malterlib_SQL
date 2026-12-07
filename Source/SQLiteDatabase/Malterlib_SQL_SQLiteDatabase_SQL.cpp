@@ -15,6 +15,7 @@ namespace NMib::NSQL::NPrivate
 		{
 		case SQLITE_CONSTRAINT_UNIQUE:
 		case SQLITE_CONSTRAINT_PRIMARYKEY:
+		case SQLITE_CONSTRAINT_ROWID:
 			Category = ESqlErrorCategory::mc_DuplicateKey;
 			break;
 		case SQLITE_CONSTRAINT_FOREIGNKEY: Category = ESqlErrorCategory::mc_ForeignKeyViolation; break;
@@ -782,7 +783,7 @@ namespace NMib::NSQL::NPrivate
 			break;
 		case ESqlPredicateType::mc_LikeParameter:
 			fg_SqliteAppendQuotedIdentifier(_Appender, _Predicate.m_ColumnName);
-			_Appender += " LIKE ?";
+			_Appender += " LIKE ? ESCAPE '\\'";
 			break;
 		case ESqlPredicateType::mc_IsNull:
 			fg_SqliteAppendQuotedIdentifier(_Appender, _Predicate.m_ColumnName);

@@ -293,6 +293,7 @@ namespace NMib::NSQL::NPrivate
 		co_return {};
 	}
 
+	// A failure leaves the batches already inserted in the transaction; callers that continue after it use a savepoint scope (CSqlTransaction::f_InsertMany).
 	NConcurrency::TCFuture<umint> CSQLiteTransactionActor::f_InsertMany(CSqlBulkInsertOperation _Operation)
 	{
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;

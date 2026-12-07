@@ -448,8 +448,16 @@ namespace NMib::NSQL::NPrivate
 			, CSqlSchemaMigrationOperationDescription const &_Operation
 			, CSqlSchemaVersionDescription const &_TargetSchema
 			, CSqlitePlannedSchemaStorage &o_Storage
+			, bool _bDroppedColumnLive
 		)
 	;
+	struct CSqliteDroppedTable
+	{
+		NStr::CStr m_Name;
+		NStr::CStr m_ReferencedName;                   // The name that foreign keys, views and triggers that named the dropped table name now, after later table renames.
+		NStorage::TCOptional<NStr::CStr> m_ColumnList; // As fg_SqliteColumnList reports it before the drop, unless the table didn't exist.
+	};
+
 	auto fg_SqliteApplyMigrationOperations
 		(
 			CSQLiteDatabaseHandle &_Database
@@ -457,10 +465,44 @@ namespace NMib::NSQL::NPrivate
 			, CSqlSchemaVersionDescription const &_TargetSchema
 			, CSqlSchemaVersionDescription &o_PlannedSchema
 			, CSqlitePlannedSchemaStorage &o_PlannedSchemaStorage
+			, NContainer::TCVector<CSqliteDroppedTable> &o_DroppedTables
 		)
 		-> NConcurrency::TCWrapped<void>
 	;
-	auto fg_SqliteCheckNoReferencesToDroppedTables(CSQLiteDatabaseHandle &_Database, NContainer::TCVector<NStr::CStr> const &_DroppedTables) -> NConcurrency::TCWrapped<void>;
+	auto fg_SqliteColumnList(CSQLiteDatabaseHandle &_Database, NStr::CStr const &_TableName) -> NConcurrency::TCWrapped<NStr::CStr>;
+	auto fg_SqliteCheckNoReferencesToDroppedTables
+		(
+			CSQLiteDatabaseHandle &_Database
+			, NContainer::TCVector<CSqliteDroppedTable> const &_DroppedTables
+			, CSqlSchemaVersionDescription const &_TargetSchema
+		)
+		-> NConcurrency::TCWrapped<void>
+	;
+	auto fg_SqliteCheckIndexedByReferencesExist(CSQLiteDatabaseHandle &_Database) -> NConcurrency::TCWrapped<void>;
+	auto fg_SqliteCheckUntrackedUniqueIndexesKept(CSQLiteDatabaseHandle &_Database, CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable)
+		-> NConcurrency::TCWrapped<void>
+	;
+	auto fg_SqliteColumnsChangingComparisons(NStr::CStr const &_LiveCreateTableSql, CSqlRawResult const &_LiveColumns, CSqlTableDescription const &_Table, NStr::CStr const *_pDroppedColumn)
+		-> NContainer::TCVector<NStr::CStr>
+	;
+	auto fg_SqliteCheckNoUndeclaredConstraints(CSQLiteDatabaseHandle &_Database, CSqlTableDescription const &_Table) -> NConcurrency::TCWrapped<NException::CExceptionPointer>;
+
+	struct CSqliteRebuildKeptObjects
+	{
+		NContainer::TCVector<NStr::CStr> m_DependentSql; // Indexes and triggers of the table that the rebuild creates again, in order.
+	};
+
+	auto fg_SqliteCheckRebuildKeepsUntrackedObjects
+		(
+			CSQLiteDatabaseHandle &_Database
+			, CSqlTableDescription const &_Table
+			, CSqlTableDescription const *_pPreviousTable
+			, NStr::CStr const *_pDroppedColumn
+			, CSqlSchemaVersionDescription const &_TargetSchema
+			, bool _bRowidsChange
+		)
+		-> NConcurrency::TCWrapped<CSqliteRebuildKeptObjects>
+	;
 	NException::CExceptionPointer fg_SqliteValidateSchemaVersions(NContainer::TCVector<CSqlSchemaVersionDescription> const &_Versions);
 
 	struct CSqliteCheckConstraint
@@ -477,15 +519,32 @@ namespace NMib::NSQL::NPrivate
 		, mc_WithoutRowid = DMibBit(1)
 	};
 
+	struct CSqliteKeptLiveColumn
+	{
+		NStr::CStr m_Name;
+		NStr::CStr m_DefinitionSql; // The column definition as the live CREATE TABLE statement spells it.
+		bool m_bGenerated = false;
+	};
+
 	NContainer::TCVector<CSqliteCheckConstraint> fg_SqliteTableChecks(NStr::CStr const &_CreateTableSql);
 	auto fg_SqliteRebuildTableStatements
 		(
 			CSqlTableDescription const &_Table
 			, NContainer::TCVector<NStr::CStr const *> const &_ExistingColumns
+			, NContainer::TCVector<CSqliteKeptLiveColumn> const &_KeptColumns
 			, ch8 const *_pCopiedRowid
 			, ESqliteTableOption _Options
 		)
 		-> NConcurrency::TCWrapped<NContainer::TCVector<NStr::CStr>>
+	;
+	auto fg_SqliteLiveColumnsKeptUntilDrop
+		(
+			CSQLiteDatabaseHandle &_Database
+			, CSqlSchemaMigrationDescription const &_Migration
+			, CSqlSchemaMigrationOperationDescription const &_Operation
+			, CSqlTableDescription const &_Table
+		)
+		-> NConcurrency::TCWrapped<NContainer::TCVector<CSqliteKeptLiveColumn>>
 	;
 	auto fg_SqliteRebuildCopiedRowid
 		(

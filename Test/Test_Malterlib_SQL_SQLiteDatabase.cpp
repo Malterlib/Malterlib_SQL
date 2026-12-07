@@ -64,6 +64,49 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 	constexpr auto gc_IntegerKeySchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"integer_key_0001">, gc_IntegerKeyDatabase);
 	constexpr auto gc_IntegerKeySchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_IntegerKeySchemaVersion));
 
+	struct CIntegerKeyOmittedRow
+	{
+		NStr::CStr m_Value;
+	};
+
+	// The next version of integer_keys leaves out its INTEGER PRIMARY KEY, which fills itself only in a rowid table.
+	constexpr auto gc_IntegerKeyOmittedTable = fg_SqlTable<CIntegerKeyOmittedRow>
+		(
+			NStr::gc_Str<"integer_keys">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"value">, &CIntegerKeyOmittedRow::m_Value))
+		)
+	;
+	constexpr auto gc_IntegerKeyOmittedSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"integer_key_0002">, fg_SqlDatabase(NStr::gc_Str<"integer_key_database">, gc_IntegerKeyOmittedTable));
+	constexpr auto gc_IntegerKeyOmittedSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_IntegerKeySchemaVersion), fg_SqlSchemaMigration(gc_IntegerKeyOmittedSchemaVersion));
+
+	// The next version makes the integer column id the INTEGER PRIMARY KEY, so the rebuild takes the rowids from id.
+	constexpr auto gc_RowidPromotionV1Table = fg_SqlTable<CIntegerKeyRow>
+		(
+			NStr::gc_Str<"rowid_promotion">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CIntegerKeyRow::m_ID), fg_SqlColumn(NStr::gc_Str<"value">, &CIntegerKeyRow::m_Value))
+		)
+	;
+	constexpr auto gc_RowidPromotionV2Table = fg_SqlTable<CIntegerKeyRow>
+		(
+			NStr::gc_Str<"rowid_promotion">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CIntegerKeyRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(NStr::gc_Str<"value">, &CIntegerKeyRow::m_Value))
+		)
+	;
+	constexpr auto gc_RowidPromotionV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"rowid_promotion_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"rowid_promotion_database">, gc_RowidPromotionV1Table)
+		)
+	;
+	constexpr auto gc_RowidPromotionV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"rowid_promotion_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"rowid_promotion_database">, gc_RowidPromotionV2Table)
+		)
+	;
+	constexpr auto gc_RowidPromotionV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RowidPromotionV1SchemaVersion));
+	constexpr auto gc_RowidPromotionSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RowidPromotionV1SchemaVersion), fg_SqlSchemaMigration(gc_RowidPromotionV2SchemaVersion));
+
 	struct CWithoutRowidOldKeyRow
 	{
 		NStr::CStr m_OldKey;
@@ -103,6 +146,220 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 		(
 			fg_SqlSchemaMigration(gc_WithoutRowidV1SchemaVersion)
 			, fg_SqlSchemaMigration(gc_WithoutRowidV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"without_rowid_rebuild">))
+		)
+	;
+
+	// SQLite reads a name after DEFAULT, quoted or not, as a string with the name's case.
+	struct CAdoptStringDefaultRow
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Status;
+	};
+
+	constexpr auto gc_AdoptStringDefaultTable = fg_SqlTable<CAdoptStringDefaultRow>
+		(
+			NStr::gc_Str<"adopt_string_default">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptStringDefaultRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"status">, &CAdoptStringDefaultRow::m_Status, ESqlColumnFlag::mc_None, NStr::gc_Str<"\"pending\"">)
+			)
+		)
+	;
+	constexpr auto gc_AdoptStringDefaultSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_string_default_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_string_default_database">, gc_AdoptStringDefaultTable)
+		)
+	;
+	constexpr auto gc_AdoptStringDefaultSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptStringDefaultSchemaVersion));
+	constexpr auto gc_AdoptStringDefaultV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_string_default_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_string_default_database">, gc_AdoptStringDefaultTable)
+		)
+	;
+
+	// Rebuilds adopt_string_default with the same declaration.
+	constexpr auto gc_RebuildStringDefaultSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_AdoptStringDefaultSchemaVersion)
+			, fg_SqlSchemaMigration(gc_AdoptStringDefaultV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"adopt_string_default">))
+		)
+	;
+
+	// The migration drops offset, a keyword that SQLite also reads as a column name, and the next version declares a new offset that defaults to 0.
+	struct CDropRedeclareKeywordRow
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Name;
+		int64 m_Offset = 0;
+	};
+
+	constexpr auto gc_DropRedeclareKeywordV1Table = fg_SqlTable<CDropRedeclareKeywordRow>
+		(
+			NStr::gc_Str<"drop_redeclare_keyword">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropRedeclareKeywordRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropRedeclareKeywordRow::m_Name)
+				, fg_SqlColumn(NStr::gc_Str<"offset">, &CDropRedeclareKeywordRow::m_Offset)
+			)
+		)
+	;
+	constexpr auto gc_DropRedeclareKeywordV2Table = fg_SqlTable<CDropRedeclareKeywordRow>
+		(
+			NStr::gc_Str<"drop_redeclare_keyword">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropRedeclareKeywordRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CDropRedeclareKeywordRow::m_Name)
+				, fg_SqlColumn(NStr::gc_Str<"offset">, &CDropRedeclareKeywordRow::m_Offset, ESqlColumnFlag::mc_None, NStr::gc_Str<"0">)
+			)
+		)
+	;
+	constexpr auto gc_DropRedeclareKeywordV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"drop_redeclare_keyword_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"drop_redeclare_keyword_database">, gc_DropRedeclareKeywordV1Table)
+		)
+	;
+	constexpr auto gc_DropRedeclareKeywordV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"drop_redeclare_keyword_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"drop_redeclare_keyword_database">, gc_DropRedeclareKeywordV2Table)
+		)
+	;
+	constexpr auto gc_DropRedeclareKeywordV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_DropRedeclareKeywordV1SchemaVersion));
+	constexpr auto gc_DropRedeclareKeywordSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_DropRedeclareKeywordV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_DropRedeclareKeywordV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"drop_redeclare_keyword">, NStr::gc_Str<"offset">))
+		)
+	;
+
+	// The migration renames offset, which the CHECK and the generated column name unquoted, and SQLite rewrites both expressions.
+	struct CRenameKeywordRow
+	{
+		int64 m_ID = 0;
+		int64 m_Offset = 0;
+		NStorage::TCOptional<int64> m_Doubled;
+	};
+
+	constexpr auto gc_RenameKeywordV1DoubledOptions = fg_SqlColumnOptions
+		(
+			ESqlColumnFlag::mc_None
+			, NStr::gc_Str<"">
+			, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"offset * 2">.m_Str}}
+		)
+	;
+	constexpr auto gc_RenameKeywordV2DoubledOptions = fg_SqlColumnOptions
+		(
+			ESqlColumnFlag::mc_None
+			, NStr::gc_Str<"">
+			, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"position * 2">.m_Str}}
+		)
+	;
+	constexpr auto gc_RenameKeywordV1Table = fg_SqlTable<CRenameKeywordRow>
+		(
+			NStr::gc_Str<"rename_keyword">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRenameKeywordRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"offset">, &CRenameKeywordRow::m_Offset)
+				, fg_SqlColumn(NStr::gc_Str<"doubled">, &CRenameKeywordRow::m_Doubled, gc_RenameKeywordV1DoubledOptions)
+			)
+			, fg_SqlIndexes()
+			, fg_SqlConstraints(fg_SqlCheck(NStr::gc_Str<"rename_keyword_offset">, NStr::gc_Str<"offset >= 0">))
+		)
+	;
+	constexpr auto gc_RenameKeywordV2Table = fg_SqlTable<CRenameKeywordRow>
+		(
+			NStr::gc_Str<"rename_keyword">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRenameKeywordRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"position">, &CRenameKeywordRow::m_Offset)
+				, fg_SqlColumn(NStr::gc_Str<"doubled">, &CRenameKeywordRow::m_Doubled, gc_RenameKeywordV2DoubledOptions)
+			)
+			, fg_SqlIndexes()
+			, fg_SqlConstraints(fg_SqlCheck(NStr::gc_Str<"rename_keyword_offset">, NStr::gc_Str<"position >= 0">))
+		)
+	;
+	constexpr auto gc_RenameKeywordV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"rename_keyword_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"rename_keyword_database">, gc_RenameKeywordV1Table)
+		)
+	;
+	constexpr auto gc_RenameKeywordV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"rename_keyword_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"rename_keyword_database">, gc_RenameKeywordV2Table)
+		)
+	;
+	constexpr auto gc_RenameKeywordV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RenameKeywordV1SchemaVersion));
+	constexpr auto gc_RenameKeywordSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RenameKeywordV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RenameKeywordV2SchemaVersion, fg_SqlRenameColumn(NStr::gc_Str<"rename_keyword">, NStr::gc_Str<"offset">, NStr::gc_Str<"position">))
+		)
+	;
+
+	// The migration drops seed and the next version declares a new seed that defaults to 0, so the rebuild computes code as id for every row.
+	struct CDropRedeclareGeneratedRow
+	{
+		int64 m_ID = 0;
+		int64 m_Seed = 0;
+		NStorage::TCOptional<int64> m_Code;
+	};
+
+	constexpr auto gc_DropRedeclareGeneratedCodeOptions = fg_SqlColumnOptions
+		(
+			ESqlColumnFlag::mc_Unique
+			, NStr::gc_Str<"">
+			, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"seed + id">.m_Str}}
+		)
+	;
+	constexpr auto gc_DropRedeclareGeneratedV1Table = fg_SqlTable<CDropRedeclareGeneratedRow>
+		(
+			NStr::gc_Str<"drop_redeclare_generated">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropRedeclareGeneratedRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"seed">, &CDropRedeclareGeneratedRow::m_Seed)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CDropRedeclareGeneratedRow::m_Code, gc_DropRedeclareGeneratedCodeOptions)
+			)
+		)
+	;
+	constexpr auto gc_DropRedeclareGeneratedV2Table = fg_SqlTable<CDropRedeclareGeneratedRow>
+		(
+			NStr::gc_Str<"drop_redeclare_generated">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropRedeclareGeneratedRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"seed">, &CDropRedeclareGeneratedRow::m_Seed, ESqlColumnFlag::mc_None, NStr::gc_Str<"0">)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CDropRedeclareGeneratedRow::m_Code, gc_DropRedeclareGeneratedCodeOptions)
+			)
+		)
+	;
+	constexpr auto gc_DropRedeclareGeneratedV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"drop_redeclare_generated_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"drop_redeclare_generated_database">, gc_DropRedeclareGeneratedV1Table)
+		)
+	;
+	constexpr auto gc_DropRedeclareGeneratedV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"drop_redeclare_generated_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"drop_redeclare_generated_database">, gc_DropRedeclareGeneratedV2Table)
+		)
+	;
+	constexpr auto gc_DropRedeclareGeneratedV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_DropRedeclareGeneratedV1SchemaVersion));
+	constexpr auto gc_DropRedeclareGeneratedSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_DropRedeclareGeneratedV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_DropRedeclareGeneratedV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"drop_redeclare_generated">, NStr::gc_Str<"seed">))
 		)
 	;
 
@@ -189,6 +446,129 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 		)
 	;
 
+	// The migration drops the parent, and the additive pass creates it again from the declaration.
+	constexpr auto gc_FkParentReplacedSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(NDatabaseBackend::gc_FkVersion1SchemaVersion)
+			, fg_SqlSchemaMigration(NDatabaseBackend::gc_FkVersion2SchemaVersion, fg_SqlDropTable(NStr::gc_Str<"fk_parent">))
+		)
+	;
+
+	struct CRetargetRow
+	{
+		int64 m_ID = 0;
+	};
+
+	constexpr auto gc_RetargetParentTable = fg_SqlTable<CRetargetRow>
+		(
+			NStr::gc_Str<"retarget_parent">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRetargetRow::m_ID, ESqlColumnFlag::mc_PrimaryKey))
+		)
+	;
+	constexpr auto gc_RetargetReplacementTable = fg_SqlTable<CRetargetRow>
+		(
+			NStr::gc_Str<"retarget_replacement">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRetargetRow::m_ID, ESqlColumnFlag::mc_PrimaryKey))
+		)
+	;
+	constexpr auto gc_RetargetSuccessorTable = fg_SqlTable<CRetargetRow>
+		(
+			NStr::gc_Str<"retarget_successor">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRetargetRow::m_ID, ESqlColumnFlag::mc_PrimaryKey))
+		)
+	;
+	constexpr auto gc_RetargetV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"retarget_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"retarget_database">, gc_RetargetParentTable, gc_RetargetReplacementTable)
+		)
+	;
+	constexpr auto gc_RetargetV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"retarget_0002">, fg_SqlDatabase(NStr::gc_Str<"retarget_database">, gc_RetargetSuccessorTable));
+	constexpr auto gc_RetargetV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RetargetV1SchemaVersion));
+
+	// The replacement takes the name of the dropped parent and then moves on to another name, which SQLite carries the parent's references along to.
+	constexpr auto gc_RetargetSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RetargetV1SchemaVersion)
+			, fg_SqlSchemaMigration
+			(
+				gc_RetargetV2SchemaVersion
+				, fg_SqlDropTable(NStr::gc_Str<"retarget_parent">)
+				, fg_SqlRenameTable(NStr::gc_Str<"retarget_replacement">, NStr::gc_Str<"retarget_parent">)
+				, fg_SqlRenameTable(NStr::gc_Str<"retarget_parent">, NStr::gc_Str<"retarget_successor">)
+			)
+		)
+	;
+
+	struct CSpellingRow
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Title;
+	};
+
+	// Version 2 drops spelling_source and declares it again with its column spelled in lowercase.
+	constexpr auto gc_SpellingV1Table = fg_SqlTable<CSpellingRow>
+		(
+			NStr::gc_Str<"spelling_source">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CSpellingRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(NStr::gc_Str<"Title">, &CSpellingRow::m_Title))
+		)
+	;
+	constexpr auto gc_SpellingV2Table = fg_SqlTable<CSpellingRow>
+		(
+			NStr::gc_Str<"spelling_source">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CSpellingRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(NStr::gc_Str<"title">, &CSpellingRow::m_Title))
+		)
+	;
+	constexpr auto gc_SpellingV1SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"spelling_0001">, fg_SqlDatabase(NStr::gc_Str<"spelling_database">, gc_SpellingV1Table));
+	constexpr auto gc_SpellingV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"spelling_0002">, fg_SqlDatabase(NStr::gc_Str<"spelling_database">, gc_SpellingV2Table));
+	constexpr auto gc_SpellingV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_SpellingV1SchemaVersion));
+	constexpr auto gc_SpellingSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_SpellingV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_SpellingV2SchemaVersion, fg_SqlDropTable(NStr::gc_Str<"spelling_source">))
+		)
+	;
+
+	struct CSwapSourceRow
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_First;
+		NStr::CStr m_Second;
+	};
+
+	// Version 2 drops swap_source and declares it again with its text columns in the other order.
+	constexpr auto gc_SwapSourceV1Table = fg_SqlTable<CSwapSourceRow>
+		(
+			NStr::gc_Str<"swap_source">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CSwapSourceRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"first">, &CSwapSourceRow::m_First)
+				, fg_SqlColumn(NStr::gc_Str<"second">, &CSwapSourceRow::m_Second)
+			)
+		)
+	;
+	constexpr auto gc_SwapSourceV2Table = fg_SqlTable<CSwapSourceRow>
+		(
+			NStr::gc_Str<"swap_source">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CSwapSourceRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"second">, &CSwapSourceRow::m_Second)
+				, fg_SqlColumn(NStr::gc_Str<"first">, &CSwapSourceRow::m_First)
+			)
+		)
+	;
+	constexpr auto gc_SwapSourceV1SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"swap_source_0001">, fg_SqlDatabase(NStr::gc_Str<"swap_source_database">, gc_SwapSourceV1Table));
+	constexpr auto gc_SwapSourceV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"swap_source_0002">, fg_SqlDatabase(NStr::gc_Str<"swap_source_database">, gc_SwapSourceV2Table));
+	constexpr auto gc_SwapSourceV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_SwapSourceV1SchemaVersion));
+	constexpr auto gc_SwapSourceSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_SwapSourceV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_SwapSourceV2SchemaVersion, fg_SqlDropTable(NStr::gc_Str<"swap_source">))
+		)
+	;
+
 	struct CThrowingMoveRow
 	{
 		CThrowingMoveRow() = default;
@@ -229,6 +609,725 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 	constexpr auto gc_SelectThrowingMove = fg_SqlPreparedSelect(gc_ThrowingMoveTable).f_Where(fg_SqlParamEq<&CThrowingMoveRow::m_ID>());
 	constexpr auto gc_ThrowingMoveSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"throwing_move_0001">, fg_SqlDatabase(NStr::gc_Str<"throwing_move_database">, gc_ThrowingMoveTable));
 	constexpr auto gc_ThrowingMoveSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ThrowingMoveSchemaVersion));
+
+	struct CAdoptCollationRow
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Name;
+		NStorage::TCOptional<int64> m_Featured;
+	};
+
+	// The declaration gives the name column NOCASE, which a live BINARY column can take unless an expression compares it.
+	constexpr auto gc_AdoptCollationGeneratedTable = fg_SqlTable<CAdoptCollationRow>
+		(
+			NStr::gc_Str<"adopt_collation">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCollationRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"name">
+					, &CAdoptCollationRow::m_Name
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str}})
+				)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"featured">
+					, &CAdoptCollationRow::m_Featured
+					, fg_SqlColumnOptions
+					(
+						ESqlColumnFlag::mc_None
+						, NStr::gc_Str<"">
+						, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"name = 'featured'">.m_Str}}
+					)
+				)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCollationGeneratedSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_collation_generated_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_collation_generated_database">, gc_AdoptCollationGeneratedTable)
+		)
+	;
+	constexpr auto gc_AdoptCollationGeneratedSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCollationGeneratedSchemaVersion));
+
+	// SQLite reads the unquoted keyword offset in the generated expression as the column.
+	constexpr auto gc_AdoptCollationKeywordGeneratedTable = fg_SqlTable<CAdoptCollationRow>
+		(
+			NStr::gc_Str<"adopt_collation">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCollationRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"offset">
+					, &CAdoptCollationRow::m_Name
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str}})
+				)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"featured">
+					, &CAdoptCollationRow::m_Featured
+					, fg_SqlColumnOptions
+					(
+						ESqlColumnFlag::mc_None
+						, NStr::gc_Str<"">
+						, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"offset = 'featured'">.m_Str}}
+					)
+				)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCollationKeywordGeneratedSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_collation_keyword_generated_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_collation_keyword_generated_database">, gc_AdoptCollationKeywordGeneratedTable)
+		)
+	;
+	constexpr auto gc_AdoptCollationKeywordGeneratedSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCollationKeywordGeneratedSchemaVersion));
+
+	struct CAdoptCaptureRow
+	{
+		int64 m_ID = 0;
+		int64 m_True = 0;
+		NStorage::TCOptional<int64> m_Flag;
+	};
+
+	// The declaration adds a column named true, which SQLite reads for TRUE in the expressions of the table.
+	constexpr auto gc_AdoptCaptureGeneratedTable = fg_SqlTable<CAdoptCaptureRow>
+		(
+			NStr::gc_Str<"adopt_capture">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCaptureRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"true">, &CAdoptCaptureRow::m_True, ESqlColumnFlag::mc_None, NStr::gc_Str<"0">)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"flag">
+					, &CAdoptCaptureRow::m_Flag
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"TRUE">.m_Str}})
+				)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCaptureGeneratedSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_capture_generated_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_capture_generated_database">, gc_AdoptCaptureGeneratedTable)
+		)
+	;
+	constexpr auto gc_AdoptCaptureGeneratedSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCaptureGeneratedSchemaVersion));
+
+	constexpr auto gc_AdoptCaptureTable = fg_SqlTable<CAdoptCaptureRow>
+		(
+			NStr::gc_Str<"adopt_capture">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCaptureRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"true">, &CAdoptCaptureRow::m_True, ESqlColumnFlag::mc_None, NStr::gc_Str<"0">)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCaptureSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"adopt_capture_0001">, fg_SqlDatabase(NStr::gc_Str<"adopt_capture_database">, gc_AdoptCaptureTable));
+	constexpr auto gc_AdoptCaptureSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCaptureSchemaVersion));
+
+	constexpr auto gc_AdoptCollationCheckTable = fg_SqlTable<CIntegerKeyRow>
+		(
+			NStr::gc_Str<"adopt_collation">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CIntegerKeyRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"value">
+					, &CIntegerKeyRow::m_Value
+					, fg_SqlColumnOptions
+					(
+						ESqlColumnFlag::mc_None
+						, NStr::gc_Str<"">
+						,
+						{
+							{
+								.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str
+								, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str
+								, .m_pCustomSql = &NStr::gc_Str<"CHECK (value IN ('draft', 'done'))">.m_Str
+							}
+						}
+					)
+				)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCollationCheckSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_collation_check_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_collation_check_database">, gc_AdoptCollationCheckTable)
+		)
+	;
+	constexpr auto gc_AdoptCollationCheckSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCollationCheckSchemaVersion));
+
+	constexpr auto gc_AdoptCollationIndexTable = fg_SqlTable<CIntegerKeyRow>
+		(
+			NStr::gc_Str<"adopt_collation">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CIntegerKeyRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"value">
+					, &CIntegerKeyRow::m_Value
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str}})
+				)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCollationIndexSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_collation_index_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_collation_index_database">, gc_AdoptCollationIndexTable)
+		)
+	;
+	constexpr auto gc_AdoptCollationIndexSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCollationIndexSchemaVersion));
+
+	constexpr auto gc_AdoptCollationUniqueTable = fg_SqlTable<CIntegerKeyRow>
+		(
+			NStr::gc_Str<"adopt_collation_unique">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CIntegerKeyRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"value">
+					, &CIntegerKeyRow::m_Value
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_Unique, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str}})
+				)
+			)
+		)
+	;
+	constexpr auto gc_AdoptCollationUniqueSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"adopt_collation_unique_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"adopt_collation_unique_database">, gc_AdoptCollationUniqueTable)
+		)
+	;
+	constexpr auto gc_AdoptCollationUniqueSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptCollationUniqueSchemaVersion));
+
+	// The second version declares integer_keys and rebuilds it, so a live integer_keys table is adopted by the rebuild.
+	constexpr auto gc_RebuildAdoptMarkerTable = fg_SqlTable<CIntegerKeyRow>
+		(
+			NStr::gc_Str<"rebuild_adopt_marker">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CIntegerKeyRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(NStr::gc_Str<"value">, &CIntegerKeyRow::m_Value))
+		)
+	;
+	constexpr auto gc_RebuildAdoptV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"rebuild_adopt_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"rebuild_adopt_database">, gc_RebuildAdoptMarkerTable)
+		)
+	;
+	constexpr auto gc_RebuildAdoptV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"rebuild_adopt_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"rebuild_adopt_database">, gc_RebuildAdoptMarkerTable, gc_IntegerKeyTable)
+		)
+	;
+	constexpr auto gc_RebuildAdoptV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RebuildAdoptV1SchemaVersion));
+	constexpr auto gc_RebuildAdoptSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RebuildAdoptV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RebuildAdoptV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"integer_keys">))
+		)
+	;
+
+	struct CRawChangeRow
+	{
+		int64 m_ID = 0;
+		NStorage::TCOptional<NStr::CStr> m_Note;
+	};
+
+	constexpr auto gc_RawChangeNarrowTable = fg_SqlTable<CRawChangeRow>
+		(
+			NStr::gc_Str<"raw_change">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRawChangeRow::m_ID, ESqlColumnFlag::mc_PrimaryKey))
+		)
+	;
+	constexpr auto gc_RawChangeTable = fg_SqlTable<CRawChangeRow>
+		(
+			NStr::gc_Str<"raw_change">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRawChangeRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(NStr::gc_Str<"note">, &CRawChangeRow::m_Note))
+		)
+	;
+	constexpr auto gc_RawChangeReorderedTable = fg_SqlTable<CRawChangeRow>
+		(
+			NStr::gc_Str<"raw_change">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"note">, &CRawChangeRow::m_Note), fg_SqlColumn(NStr::gc_Str<"id">, &CRawChangeRow::m_ID, ESqlColumnFlag::mc_PrimaryKey))
+		)
+	;
+	constexpr auto gc_RawChangeNarrowSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"raw_change_0001">, fg_SqlDatabase(NStr::gc_Str<"raw_change_database">, gc_RawChangeNarrowTable));
+	constexpr auto gc_RawChangeV1SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"raw_change_0001">, fg_SqlDatabase(NStr::gc_Str<"raw_change_database">, gc_RawChangeTable));
+	constexpr auto gc_RawChangeV2SchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"raw_change_0002">, fg_SqlDatabase(NStr::gc_Str<"raw_change_database">, gc_RawChangeTable));
+	constexpr auto gc_RawChangeReorderedSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"raw_change_0002">, fg_SqlDatabase(NStr::gc_Str<"raw_change_database">, gc_RawChangeReorderedTable));
+	constexpr auto gc_RawChangeNarrowSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RawChangeNarrowSchemaVersion));
+	constexpr auto gc_RawChangeV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_RawChangeV1SchemaVersion));
+
+	// Rebuilds raw_change and adds the note column.
+	constexpr auto gc_RawChangeAddSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RawChangeNarrowSchemaVersion)
+			, fg_SqlSchemaMigration(gc_RawChangeV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"raw_change">))
+		)
+	;
+
+	// Rebuilds raw_change with the same columns.
+	constexpr auto gc_RawChangeSameSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RawChangeV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RawChangeV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"raw_change">))
+		)
+	;
+
+	// Rebuilds raw_change with its columns in another order.
+	constexpr auto gc_RawChangeReorderSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RawChangeV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RawChangeReorderedSchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"raw_change">))
+		)
+	;
+
+	// Drops note and declares a new note column of the same name and type.
+	constexpr auto gc_RawChangeReplaceSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RawChangeV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RawChangeV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"raw_change">, NStr::gc_Str<"note">))
+		)
+	;
+
+	// Rebuilds raw_change with a note that custom SQL gives the NOCASE collation.
+	constexpr auto gc_RawChangeCustomCollationTable = fg_SqlTable<CRawChangeRow>
+		(
+			NStr::gc_Str<"raw_change">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CRawChangeRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"note">
+					, &CRawChangeRow::m_Note
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCustomSql = &NStr::gc_Str<"COLLATE NOCASE">.m_Str}})
+				)
+			)
+		)
+	;
+	constexpr auto gc_RawChangeCustomCollationSchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"raw_change_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"raw_change_database">, gc_RawChangeCustomCollationTable)
+		)
+	;
+	constexpr auto gc_RawChangeCustomCollationSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_RawChangeV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_RawChangeCustomCollationSchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"raw_change">))
+		)
+	;
+
+	// Custom SQL gives code the NOCASE collation, so the unique index that the second version declares compares codes without case.
+	constexpr auto gc_CustomCollationIndexCodeColumn = fg_SqlColumn
+		(
+			NStr::gc_Str<"code">
+			, &CRawChangeRow::m_Note
+			, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCustomSql = &NStr::gc_Str<"COLLATE NOCASE">.m_Str}})
+		)
+	;
+	constexpr auto gc_CustomCollationIndexV1Table = fg_SqlTable<CRawChangeRow>
+		(
+			NStr::gc_Str<"custom_collation_index">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRawChangeRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), gc_CustomCollationIndexCodeColumn)
+		)
+	;
+	constexpr auto gc_CustomCollationIndexV2Table = fg_SqlTable<CRawChangeRow>
+		(
+			NStr::gc_Str<"custom_collation_index">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CRawChangeRow::m_ID, ESqlColumnFlag::mc_PrimaryKey), gc_CustomCollationIndexCodeColumn)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"idx_custom_collation_index_code">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code">))
+		)
+	;
+	constexpr auto gc_CustomCollationIndexV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"custom_collation_index_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"custom_collation_index_database">, gc_CustomCollationIndexV1Table)
+		)
+	;
+	constexpr auto gc_CustomCollationIndexV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"custom_collation_index_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"custom_collation_index_database">, gc_CustomCollationIndexV2Table)
+		)
+	;
+	constexpr auto gc_CustomCollationIndexV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_CustomCollationIndexV1SchemaVersion));
+	constexpr auto gc_CustomCollationIndexV2SchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_CustomCollationIndexV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_CustomCollationIndexV2SchemaVersion)
+		)
+	;
+
+	struct CDropCastIndexV1Row
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Email;
+		NStorage::TCOptional<NStr::CStr> m_Text;
+	};
+
+	struct CDropCastIndexV2Row
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Email;
+	};
+
+	// The dropped column is named like the type of a cast in an index expression that does not use the column.
+	constexpr auto gc_DropCastIndexV1Table = fg_SqlTable<CDropCastIndexV1Row>
+		(
+			NStr::gc_Str<"drop_cast_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CDropCastIndexV1Row::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"email">, &CDropCastIndexV1Row::m_Email)
+				, fg_SqlColumn(NStr::gc_Str<"text">, &CDropCastIndexV1Row::m_Text)
+			)
+		)
+	;
+	constexpr auto gc_DropCastIndexV2Table = fg_SqlTable<CDropCastIndexV2Row>
+		(
+			NStr::gc_Str<"drop_cast_index">
+			, fg_SqlColumns(fg_SqlColumn(NStr::gc_Str<"id">, &CDropCastIndexV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey), fg_SqlColumn(NStr::gc_Str<"email">, &CDropCastIndexV2Row::m_Email))
+		)
+	;
+	constexpr auto gc_DropCastIndexV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"drop_cast_index_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"drop_cast_index_database">, gc_DropCastIndexV1Table)
+		)
+	;
+	constexpr auto gc_DropCastIndexV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"drop_cast_index_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"drop_cast_index_database">, gc_DropCastIndexV2Table)
+		)
+	;
+	// Rebuilds fk_child, which declares an index.
+	constexpr auto gc_FkChildRebuildSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(NDatabaseBackend::gc_FkVersion1SchemaVersion)
+			, fg_SqlSchemaMigration(NDatabaseBackend::gc_FkVersion2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"fk_child">))
+		)
+	;
+
+	constexpr auto gc_DropCastIndexV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_DropCastIndexV1SchemaVersion));
+	constexpr auto gc_DropCastIndexSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_DropCastIndexV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_DropCastIndexV2SchemaVersion, fg_SqlDropColumn(NStr::gc_Str<"drop_cast_index">, NStr::gc_Str<"text">))
+		)
+	;
+
+	struct CAffinityIndexV1Row
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Email;
+		int64 m_Rank = 0;
+	};
+
+	struct CAffinityIndexV2Row
+	{
+		int64 m_ID = 0;
+		NStr::CStr m_Email;
+		NStr::CStr m_Rank;
+	};
+
+	// Changing rank to TEXT makes a partial index WHERE rank < 10 compare text, so it would stop covering rank 2.
+	constexpr auto gc_AffinityIndexV1Table = fg_SqlTable<CAffinityIndexV1Row>
+		(
+			NStr::gc_Str<"affinity_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAffinityIndexV1Row::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"email">, &CAffinityIndexV1Row::m_Email)
+				, fg_SqlColumn(NStr::gc_Str<"rank">, &CAffinityIndexV1Row::m_Rank)
+			)
+		)
+	;
+	constexpr auto gc_AffinityIndexV2Table = fg_SqlTable<CAffinityIndexV2Row>
+		(
+			NStr::gc_Str<"affinity_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAffinityIndexV2Row::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"email">, &CAffinityIndexV2Row::m_Email)
+				, fg_SqlColumn(NStr::gc_Str<"rank">, &CAffinityIndexV2Row::m_Rank)
+			)
+		)
+	;
+	constexpr auto gc_AffinityIndexV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"affinity_index_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"affinity_index_database">, gc_AffinityIndexV1Table)
+		)
+	;
+	constexpr auto gc_AffinityIndexV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"affinity_index_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"affinity_index_database">, gc_AffinityIndexV2Table)
+		)
+	;
+	constexpr auto gc_AffinityIndexV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AffinityIndexV1SchemaVersion));
+	constexpr auto gc_AffinityIndexSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_AffinityIndexV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_AffinityIndexV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"affinity_index">))
+		)
+	;
+
+	constexpr auto gc_GeneratedIndexFeaturedOptions = fg_SqlColumnOptions
+		(
+			ESqlColumnFlag::mc_None
+			, NStr::gc_Str<"">
+			, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"name = 'featured'">.m_Str}}
+		)
+	;
+
+	// Changing name from NOCASE to BINARY recomputes featured, so a partial index WHERE featured = 1 would stop covering a row named FEATURED.
+	constexpr auto gc_GeneratedIndexV1Table = fg_SqlTable<CAdoptCollationRow>
+		(
+			NStr::gc_Str<"generated_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCollationRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"name">
+					, &CAdoptCollationRow::m_Name
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str}})
+				)
+				, fg_SqlColumn(NStr::gc_Str<"featured">, &CAdoptCollationRow::m_Featured, gc_GeneratedIndexFeaturedOptions)
+			)
+		)
+	;
+	constexpr auto gc_GeneratedIndexV2Table = fg_SqlTable<CAdoptCollationRow>
+		(
+			NStr::gc_Str<"generated_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCollationRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"name">, &CAdoptCollationRow::m_Name)
+				, fg_SqlColumn(NStr::gc_Str<"featured">, &CAdoptCollationRow::m_Featured, gc_GeneratedIndexFeaturedOptions)
+			)
+		)
+	;
+	constexpr auto gc_GeneratedIndexV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"generated_index_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"generated_index_database">, gc_GeneratedIndexV1Table)
+		)
+	;
+	constexpr auto gc_GeneratedIndexV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"generated_index_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"generated_index_database">, gc_GeneratedIndexV2Table)
+		)
+	;
+	constexpr auto gc_GeneratedIndexV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_GeneratedIndexV1SchemaVersion));
+	constexpr auto gc_GeneratedIndexSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_GeneratedIndexV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_GeneratedIndexV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"generated_index">))
+		)
+	;
+
+	constexpr auto gc_GeneratedIndexKeywordFeaturedOptions = fg_SqlColumnOptions
+		(
+			ESqlColumnFlag::mc_None
+			, NStr::gc_Str<"">
+			, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"offset = 'featured'">.m_Str}}
+		)
+	;
+
+	// As gc_GeneratedIndexV1Table, with a column named offset that SQLite reads as a column where the generated expression leaves the keyword unquoted.
+	constexpr auto gc_GeneratedIndexKeywordV1Table = fg_SqlTable<CAdoptCollationRow>
+		(
+			NStr::gc_Str<"generated_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCollationRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn
+				(
+					NStr::gc_Str<"offset">
+					, &CAdoptCollationRow::m_Name
+					, fg_SqlColumnOptions(ESqlColumnFlag::mc_None, NStr::gc_Str<"">, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pCollationSql = &NStr::gc_Str<"NOCASE">.m_Str}})
+				)
+				, fg_SqlColumn(NStr::gc_Str<"featured">, &CAdoptCollationRow::m_Featured, gc_GeneratedIndexKeywordFeaturedOptions)
+			)
+		)
+	;
+	constexpr auto gc_GeneratedIndexKeywordV2Table = fg_SqlTable<CAdoptCollationRow>
+		(
+			NStr::gc_Str<"generated_index">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptCollationRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"offset">, &CAdoptCollationRow::m_Name)
+				, fg_SqlColumn(NStr::gc_Str<"featured">, &CAdoptCollationRow::m_Featured, gc_GeneratedIndexKeywordFeaturedOptions)
+			)
+		)
+	;
+	constexpr auto gc_GeneratedIndexKeywordV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"generated_index_keyword_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"generated_index_keyword_database">, gc_GeneratedIndexKeywordV1Table)
+		)
+	;
+	constexpr auto gc_GeneratedIndexKeywordV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"generated_index_keyword_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"generated_index_keyword_database">, gc_GeneratedIndexKeywordV2Table)
+		)
+	;
+	constexpr auto gc_GeneratedIndexKeywordV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_GeneratedIndexKeywordV1SchemaVersion));
+	constexpr auto gc_GeneratedIndexKeywordSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_GeneratedIndexKeywordV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_GeneratedIndexKeywordV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"generated_index">))
+		)
+	;
+
+	struct CGeneratedRebindRow
+	{
+		int64 m_ID = 0;
+		int64 m_Code = 0;
+		int64 m_True = 0;
+		NStorage::TCOptional<int64> m_CodeKey;
+	};
+
+	constexpr auto gc_GeneratedRebindCodeKeyOptions = fg_SqlColumnOptions
+		(
+			ESqlColumnFlag::mc_None
+			, NStr::gc_Str<"">
+			, {{.m_pBackendID = &NStr::gc_Str<"sqlite">.m_Str, .m_pGeneratedSql = &NStr::gc_Str<"code + true">.m_Str}}
+		)
+	;
+
+	// Version 2 adds a column named true, which SQLite reads for TRUE in code_key, so the rebuild changes every key by one.
+	constexpr auto gc_GeneratedRebindV1Table = fg_SqlTable<CGeneratedRebindRow>
+		(
+			NStr::gc_Str<"generated_rebind">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CGeneratedRebindRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CGeneratedRebindRow::m_Code)
+				, fg_SqlColumn(NStr::gc_Str<"code_key">, &CGeneratedRebindRow::m_CodeKey, gc_GeneratedRebindCodeKeyOptions)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"generated_rebind_code_key">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code_key">))
+		)
+	;
+	constexpr auto gc_GeneratedRebindV2Table = fg_SqlTable<CGeneratedRebindRow>
+		(
+			NStr::gc_Str<"generated_rebind">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CGeneratedRebindRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CGeneratedRebindRow::m_Code)
+				, fg_SqlColumn(NStr::gc_Str<"true">, &CGeneratedRebindRow::m_True, ESqlColumnFlag::mc_None, NStr::gc_Str<"0">)
+				, fg_SqlColumn(NStr::gc_Str<"code_key">, &CGeneratedRebindRow::m_CodeKey, gc_GeneratedRebindCodeKeyOptions)
+			)
+			, fg_SqlIndexes(fg_SqlIndex(NStr::gc_Str<"generated_rebind_code_key">, ESqlIndexFlag::mc_Unique, NStr::gc_Str<"code_key">))
+		)
+	;
+	constexpr auto gc_GeneratedRebindV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"generated_rebind_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"generated_rebind_database">, gc_GeneratedRebindV1Table)
+		)
+	;
+	constexpr auto gc_GeneratedRebindV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"generated_rebind_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"generated_rebind_database">, gc_GeneratedRebindV2Table)
+		)
+	;
+	constexpr auto gc_GeneratedRebindV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_GeneratedRebindV1SchemaVersion));
+	constexpr auto gc_GeneratedRebindSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_GeneratedRebindV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_GeneratedRebindV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"generated_rebind">))
+		)
+	;
+
+	struct CImplicitReferenceParentRow
+	{
+		int64 m_ID = 0;
+		int64 m_Code = 0;
+	};
+
+	// A child that references implicit_reference_parent without naming columns references its primary key, which version 2 moves from id to code.
+	constexpr auto gc_ImplicitReferenceParentV1Table = fg_SqlTable<CImplicitReferenceParentRow>
+		(
+			NStr::gc_Str<"implicit_reference_parent">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CImplicitReferenceParentRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CImplicitReferenceParentRow::m_Code)
+			)
+		)
+	;
+	constexpr auto gc_ImplicitReferenceParentV2Table = fg_SqlTable<CImplicitReferenceParentRow>
+		(
+			NStr::gc_Str<"implicit_reference_parent">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CImplicitReferenceParentRow::m_ID)
+				, fg_SqlColumn(NStr::gc_Str<"code">, &CImplicitReferenceParentRow::m_Code, ESqlColumnFlag::mc_PrimaryKey)
+			)
+		)
+	;
+	constexpr auto gc_ImplicitReferenceV1SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"implicit_reference_0001">
+			, fg_SqlDatabase(NStr::gc_Str<"implicit_reference_database">, gc_ImplicitReferenceParentV1Table)
+		)
+	;
+	constexpr auto gc_ImplicitReferenceV2SchemaVersion = fg_SqlSchemaVersion
+		(
+			NStr::gc_Str<"implicit_reference_0002">
+			, fg_SqlDatabase(NStr::gc_Str<"implicit_reference_database">, gc_ImplicitReferenceParentV2Table)
+		)
+	;
+	constexpr auto gc_ImplicitReferenceV1SchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_ImplicitReferenceV1SchemaVersion));
+	constexpr auto gc_ImplicitReferenceSchemaVersions = fg_SqlSchemaVersions
+		(
+			fg_SqlSchemaMigration(gc_ImplicitReferenceV1SchemaVersion)
+			, fg_SqlSchemaMigration(gc_ImplicitReferenceV2SchemaVersion, fg_SqlRebuildTable(NStr::gc_Str<"implicit_reference_parent">))
+		)
+	;
+
+	struct CAdoptBlobRow
+	{
+		int64 m_ID = 0;
+		NContainer::CIOByteVector m_Value;
+	};
+
+	constexpr auto gc_AdoptBlobTable = fg_SqlTable<CAdoptBlobRow>
+		(
+			NStr::gc_Str<"adopt_blob">
+			, fg_SqlColumns
+			(
+				fg_SqlColumn(NStr::gc_Str<"id">, &CAdoptBlobRow::m_ID, ESqlColumnFlag::mc_PrimaryKey)
+				, fg_SqlColumn(NStr::gc_Str<"value">, &CAdoptBlobRow::m_Value, ESqlColumnFlag::mc_Unique)
+			)
+		)
+	;
+	constexpr auto gc_AdoptBlobSchemaVersion = fg_SqlSchemaVersion(NStr::gc_Str<"adopt_blob_0001">, fg_SqlDatabase(NStr::gc_Str<"adopt_blob_database">, gc_AdoptBlobTable));
+	constexpr auto gc_AdoptBlobSchemaVersions = fg_SqlSchemaVersions(fg_SqlSchemaMigration(gc_AdoptBlobSchemaVersion));
 
 	TCFuture<umint> fg_CountRawStreamRows(CSqlRawStream _Stream)
 	{
@@ -271,6 +1370,54 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 			fg_DeleteSqliteDatabaseFiles(DatabasePath);
 
 			co_await NDatabaseBackend::fg_TestSqlDatabase(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite file database syncs every commit unless the settings choose NORMAL") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				bool m_bSynchronousNormal;
+				int64 m_ExpectedSynchronous; // PRAGMA synchronous reports NORMAL as 1 and FULL as 2.
+			};
+
+			static constexpr CCase c_Cases[] =
+				{
+					{"Default", false, 2}
+					, {"NORMAL", true, 1}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pName));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteSynchronous{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+				CSQLiteDatabaseBackendSettings Settings;
+				Settings.m_Path = DatabasePath;
+				Settings.m_bSynchronousNormal = Case.m_bSynchronousNormal;
+				CSqlDatabaseClient Database(fg_CreateDatabaseBackendSQLite(&NDatabaseBackend::gc_SchemaVersions, fg_Move(Settings)));
+				co_await Database.f_Open();
+				co_await Database.f_ApplySchema();
+
+				// Raw SQL in a write transaction runs on the connection that commits.
+				for (umint iTransaction = 0; iTransaction < 2; ++iTransaction)
+				{
+					DMibTestPath("Transaction {}"_f << iTransaction);
+
+					auto Transaction = co_await Database.f_BeginTransaction();
+					CSqlRawResult Synchronous = co_await Transaction.f_QueryRaw(CStr("PRAGMA synchronous"));
+					co_await Transaction.f_Commit();
+					DMibAssert(Synchronous.m_Rows.f_GetLen(), ==, umint(1));
+					DMibExpect(Synchronous.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, Case.m_ExpectedSynchronous);
+				}
+			}
 
 			co_return {};
 		};
@@ -644,6 +1791,30 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 			co_return {};
 		};
 
+		DMibTestSuite("SQLite reports a rowid collision as a duplicate key") -> TCFuture<void>
+		{
+			CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(":memory:")(&NDatabaseBackend::gc_SchemaVersions));
+			co_await Database.f_Open();
+			co_await Database.f_ApplySchema();
+
+			co_await Database.f_ExecuteRaw(NStr::CStr("CREATE TABLE rowid_collision (value TEXT)"));
+			co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO rowid_collision (rowid, value) VALUES (1, 'first')"));
+
+			auto CollisionResult = co_await Database.f_ExecuteRaw(NStr::CStr("INSERT INTO rowid_collision (rowid, value) VALUES (1, 'second')")).f_Wrap();
+			NDatabaseBackend::fg_TestExpectSqlError
+				(
+					CollisionResult
+					, NStr::CStr("rowid collision")
+					, ESqlErrorCategory::mc_DuplicateKey
+					, ESqlErrorRetryClass::mc_Permanent
+					, NStr::CStr("sqlite")
+					, NStr::CStr::fs_ToStr(SQLITE_CONSTRAINT_ROWID)
+				)
+			;
+
+			co_return {};
+		};
+
 		DMibTestSuite("SQLite raw mutation after a byte order mark reports its affected rows") -> TCFuture<void>
 		{
 			CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(":memory:")(&NDatabaseBackend::gc_SchemaVersions));
@@ -962,12 +2133,22 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 				co_await Database.f_Insert<NDatabaseBackend::gc_InsertPerson>(NStr::CStr("read-during-open@example.com"));
 			}
 
-			CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_SchemaVersions));
-			auto Open = Database.f_Open();
-			auto Count = Database.f_Count<NDatabaseBackend::gc_SelectPersonByEmail>(NStr::CStr("read-during-open@example.com"));
-			co_await fg_Move(Open);
+			// Sent from the test's thread, the read can reach the backend after the open has finished. Sent from the backend's own actor, it arrives
+			// before the open can resume there with its result.
+			TCActor<ICSqlDatabaseBackendActor> Backend = fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_SchemaVersions);
+			umint nCount = co_await
+				(
+					g_Dispatch(Backend) / [Backend]() -> TCFuture<umint>
+					{
+						CSqlDatabaseClient Database(fg_TempCopy(Backend));
+						auto Open = Database.f_Open();
+						auto Count = Database.f_Count<NDatabaseBackend::gc_SelectPersonByEmail>(NStr::CStr("read-during-open@example.com"));
+						co_await fg_Move(Open);
 
-			umint nCount = co_await fg_Move(Count).f_Timeout(10.0, "Timed out waiting for a read connection after opening");
+						co_return co_await fg_Move(Count).f_Timeout(10.0, "Timed out waiting for a read connection after opening");
+					}
+				)
+			;
 			DMibExpect(nCount, ==, umint(1));
 
 			co_return {};
@@ -977,16 +2158,35 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 		{
 			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteReadDuringFailedOpen" / "Missing" / "Database.sqlite";
 
-			CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_SchemaVersions));
-			auto Open = Database.f_Open();
-			auto Count = Database.f_Count<NDatabaseBackend::gc_SelectPersonByEmail>(NStr::CStr("read-during-failed-open@example.com"));
+			struct CResults
+			{
+				TCAsyncResult<void> m_Open;
+				TCAsyncResult<umint> m_Count;
+			};
 
-			auto OpenResult = co_await fg_Move(Open).f_Wrap();
-			DMibExpect(bool(OpenResult), ==, false);
+			// Sent from the test's thread, the read can reach the backend after the failed open has finished, and then fails with "not open" instead.
+			// Sent from the backend's own actor, the read arrives before the open can resume there with its error.
+			TCActor<ICSqlDatabaseBackendActor> Backend = fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_SchemaVersions);
+			CResults Results = co_await
+				(
+					g_Dispatch(Backend) / [Backend]() -> TCFuture<CResults>
+					{
+						CSqlDatabaseClient Database(fg_TempCopy(Backend));
+						auto Open = Database.f_Open();
+						auto Count = Database.f_Count<NDatabaseBackend::gc_SelectPersonByEmail>(NStr::CStr("read-during-failed-open@example.com"));
 
-			auto CountResult = co_await fg_Move(Count).f_Timeout(10.0, "Timed out waiting for a read queued during a failed open").f_Wrap();
-			DMibAssert(bool(CountResult), ==, false);
-			DMibExpect(CountResult.f_GetExceptionStr(), ==, OpenResult.f_GetExceptionStr());
+						CResults Results;
+						Results.m_Open = co_await fg_Move(Open).f_Wrap();
+						Results.m_Count = co_await fg_Move(Count).f_Timeout(10.0, "Timed out waiting for a read queued during a failed open").f_Wrap();
+
+						co_return fg_Move(Results);
+					}
+				)
+			;
+
+			DMibExpect(bool(Results.m_Open), ==, false);
+			DMibAssert(bool(Results.m_Count), ==, false);
+			DMibExpect(Results.m_Count.f_GetExceptionStr(), ==, Results.m_Open.f_GetExceptionStr());
 
 			co_return {};
 		};
@@ -995,22 +2195,45 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 		{
 			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteWriteDuringFailedOpen" / "Missing" / "Database.sqlite";
 
-			CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_SchemaVersions));
-			auto Open = Database.f_Open();
-			auto Execute = Database.f_ExecuteRaw(CStr("CREATE TABLE never_created (id INTEGER)"));
-			auto Query = Database.f_QueryRaw(CStr("SELECT 1 AS value"));
+			struct CResults
+			{
+				TCAsyncResult<void> m_Open;
+				TCAsyncResult<umint> m_Execute;
+				TCAsyncResult<CSqlRawResult> m_Query;
+			};
 
-			auto OpenResult = co_await fg_Move(Open).f_Wrap();
-			DMibExpect(bool(OpenResult), ==, false);
+			// Sent from the test's thread, the operations can reach the backend after the open has failed. Sent from the backend's own actor, they arrive
+			// before the open can resume there with its error.
+			TCActor<ICSqlDatabaseBackendActor> Backend = fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_SchemaVersions);
+			CResults Results = co_await
+				(
+					g_Dispatch(Backend) / [Backend]() -> TCFuture<CResults>
+					{
+						CSqlDatabaseClient Database(fg_TempCopy(Backend));
+						auto Open = Database.f_Open();
+						auto Execute = Database.f_ExecuteRaw(CStr("CREATE TABLE never_created (id INTEGER)"));
+						auto Query = Database.f_QueryRaw(CStr("SELECT 1 AS value"));
 
-			auto ExecuteResult = co_await fg_Move(Execute).f_Timeout(10.0, "Timed out waiting for a write queued during a failed open").f_Wrap();
-			DMibAssert(bool(ExecuteResult), ==, false);
-			DMibExpect(ExecuteResult.f_GetExceptionStr().f_Find("SQLite database is not open") >= aint(0), ==, true);
+						CResults Results;
+						Results.m_Open = co_await fg_Move(Open).f_Wrap();
+						Results.m_Execute = co_await fg_Move(Execute).f_Timeout(10.0, "Timed out waiting for a write queued during a failed open").f_Wrap();
+						Results.m_Query = co_await fg_Move(Query).f_Timeout(10.0, "Timed out waiting for a raw query queued during a failed open").f_Wrap();
 
-			auto QueryResult = co_await fg_Move(Query).f_Timeout(10.0, "Timed out waiting for a raw query queued during a failed open").f_Wrap();
-			DMibAssert(bool(QueryResult), ==, false);
-			DMibExpect(QueryResult.f_GetExceptionStr().f_Find("SQLite database is not open") >= aint(0), ==, true);
+						co_return fg_Move(Results);
+					}
+				)
+			;
 
+			DMibExpect(bool(Results.m_Open), ==, false);
+
+			DMibAssert(bool(Results.m_Execute), ==, false);
+			DMibExpect(Results.m_Execute.f_GetExceptionStr().f_Find("SQLite database is not open") >= aint(0), ==, true);
+
+			DMibAssert(bool(Results.m_Query), ==, false);
+			DMibExpect(Results.m_Query.f_GetExceptionStr().f_Find("SQLite database is not open") >= aint(0), ==, true);
+
+			// A read sent after the failed open has finished finds no open in progress.
+			CSqlDatabaseClient Database(fg_TempCopy(Backend));
 			auto CountResult = co_await Database.f_Count<NDatabaseBackend::gc_SelectPersonByEmail>(NStr::CStr("after-failed-open@example.com"))
 				.f_Timeout(10.0, "Timed out waiting for a read after a failed open")
 				.f_Wrap()
@@ -1311,6 +2534,262 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 				co_return {};
 			};
 
+			DMibTestCategory("Column drop keeps indexes whose cast type a comment separates from AS") -> TCFuture<void>
+			{
+				CStr CastIndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseDropCastIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(CastIndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(CastIndexPath)(&gc_DropCastIndexV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX drop_cast_index_email ON drop_cast_index (CAST(email AS /* normalize keys */ TEXT))"));
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE INDEX drop_cast_index_lookup ON drop_cast_index (CAST(id AS /* lookup */ TEXT))"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO drop_cast_index (id, email) VALUES (1, 'a@example.com')"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(CastIndexPath)(&gc_DropCastIndexSchemaVersions));
+				co_await Version2Database.f_Open();
+				co_await Version2Database.f_ApplySchema();
+
+				auto Indexes = co_await Version2Database.f_QueryRaw
+					(
+						CStr("SELECT count(*) AS value FROM sqlite_master WHERE type = 'index' AND name IN ('drop_cast_index_email', 'drop_cast_index_lookup')")
+					)
+				;
+				DMibExpect(Indexes.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(2));
+
+				auto DuplicateResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO drop_cast_index (id, email) VALUES (2, 'a@example.com')")).f_Wrap();
+				DMibExpect(bool(DuplicateResult), ==, false);
+
+				co_return {};
+			};
+
+			DMibTestCategory("Column drop refuses an index whose expression may use the column") -> TCFuture<void>
+			{
+				CStr ExpressionIndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseDropExpressionIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(ExpressionIndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(ExpressionIndexPath)(&gc_DropCastIndexV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE INDEX drop_cast_index_text ON drop_cast_index (lower(text))"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(ExpressionIndexPath)(&gc_DropCastIndexSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, false);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("SQLite index 'drop_cast_index_text' may use column 'drop_cast_index.text'") >= aint(0), ==, true);
+
+				auto Indexes = co_await Version2Database.f_QueryRaw(CStr("SELECT count(*) AS value FROM sqlite_master WHERE type = 'index' AND name = 'drop_cast_index_text'"));
+				DMibExpect(Indexes.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+				co_return {};
+			};
+
+			DMibTestCategory("Rebuild refuses a declared index that raw SQL created again as unique") -> TCFuture<void>
+			{
+				CStr DeclaredIndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseRebuildChangedDeclaredIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(DeclaredIndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DeclaredIndexPath)(&NDatabaseBackend::gc_FkVersion1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("DROP INDEX fk_child_parent_id"));
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX fk_child_parent_id ON fk_child (parent_id)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DeclaredIndexPath)(&gc_FkChildRebuildSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, false);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("has index 'fk_child_parent_id'") >= aint(0), ==, true);
+
+				auto Indexes = co_await Version2Database.f_QueryRaw
+					(
+						CStr("SELECT count(*) AS value FROM sqlite_master WHERE type = 'index' AND name = 'fk_child_parent_id' AND sql LIKE 'CREATE UNIQUE INDEX%'")
+					)
+				;
+				DMibExpect(Indexes.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+				co_return {};
+			};
+
+			DMibTestCategory("Type change refuses to change what a unique index enforces") -> TCFuture<void>
+			{
+				CStr AffinityIndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseAffinityIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(AffinityIndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(AffinityIndexPath)(&gc_AffinityIndexV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX affinity_index_email ON affinity_index (email) WHERE rank < 10"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO affinity_index (id, email, rank) VALUES (1, 'a@example.com', 2)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(AffinityIndexPath)(&gc_AffinityIndexSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, false);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("whose collation or affinity the schema changes") >= aint(0), ==, true);
+
+				auto DuplicateResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO affinity_index (id, email, rank) VALUES (2, 'a@example.com', '2')")).f_Wrap();
+				DMibExpect(bool(DuplicateResult), ==, false);
+
+				co_return {};
+			};
+
+			DMibTestCategory("Type change refuses to change what a unique index on a column named with a single-quoted string enforces") -> TCFuture<void>
+			{
+				CStr AffinityIndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseAffinityQuotedIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(AffinityIndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(AffinityIndexPath)(&gc_AffinityIndexV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX affinity_index_rank ON affinity_index ('rank')"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO affinity_index (id, email, rank) VALUES (1, 'a@example.com', 2)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(AffinityIndexPath)(&gc_AffinityIndexSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibAssert(bool(ApplyResult), ==, false);
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("SQLite unique index 'affinity_index_rank' uses column 'affinity_index.rank'") >= aint(0), ==, true);
+
+				auto DuplicateResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO affinity_index (id, email, rank) VALUES (2, 'b@example.com', '2')")).f_Wrap();
+				DMibExpect(bool(DuplicateResult), ==, false);
+
+				co_return {};
+			};
+
+			DMibTestCategory("Collation change refuses to change what a unique index on a generated column enforces") -> TCFuture<void>
+			{
+				struct CCase
+				{
+					ch8 const *m_pName;
+					ICSqlSchemaVersions const *m_pVersion1;
+					ICSqlSchemaVersions const *m_pSchemaVersions;
+					ch8 const *m_pInsertSql;
+					ch8 const *m_pDuplicateSql;
+				};
+
+				static constexpr CCase c_Cases[] =
+					{
+						{
+							"Column with an ordinary name"
+							, &gc_GeneratedIndexV1SchemaVersions
+							, &gc_GeneratedIndexSchemaVersions
+							, "INSERT INTO generated_index (id, name) VALUES (1, 'FEATURED')"
+							, "INSERT INTO generated_index (id, name) VALUES (2, 'featured')"
+						}
+						,
+						{
+							"Column named like a keyword"
+							, &gc_GeneratedIndexKeywordV1SchemaVersions
+							, &gc_GeneratedIndexKeywordSchemaVersions
+							, "INSERT INTO generated_index (id, \"offset\") VALUES (1, 'FEATURED')"
+							, "INSERT INTO generated_index (id, \"offset\") VALUES (2, 'featured')"
+						}
+					}
+				;
+
+				for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+				{
+					auto const &Case = c_Cases[iCase];
+					DMibTestPath(CStr(Case.m_pName));
+
+					CStr GeneratedIndexPath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteDatabaseGeneratedIndex{}.sqlite"_f << iCase);
+					fg_DeleteSqliteDatabaseFiles(GeneratedIndexPath);
+					{
+						CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(GeneratedIndexPath)(Case.m_pVersion1));
+						co_await Version1Database.f_Open();
+						co_await Version1Database.f_ApplySchema();
+						co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX generated_index_featured ON generated_index (featured) WHERE featured = 1"));
+						co_await Version1Database.f_ExecuteRaw(CStr(Case.m_pInsertSql));
+					}
+
+					CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(GeneratedIndexPath)(Case.m_pSchemaVersions));
+					co_await Version2Database.f_Open();
+					auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+					DMibExpect(bool(ApplyResult), ==, false);
+					if (!ApplyResult)
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("generated from such a column") >= aint(0), ==, true);
+
+					auto DuplicateResult = co_await Version2Database.f_ExecuteRaw(CStr(Case.m_pDuplicateSql)).f_Wrap();
+					DMibExpect(bool(DuplicateResult), ==, false);
+				}
+
+				co_return {};
+			};
+
+			DMibTestCategory("Added column refuses to change a generated key that an undeclared table references") -> TCFuture<void>
+			{
+				CStr GeneratedRebindPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseGeneratedRebind.sqlite";
+				fg_DeleteSqliteDatabaseFiles(GeneratedRebindPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(GeneratedRebindPath)(&gc_GeneratedRebindV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE TABLE generated_rebind_child (parent_key INTEGER REFERENCES generated_rebind (code_key))"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO generated_rebind (id, code) VALUES (1, 10), (2, 11)"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO generated_rebind_child (parent_key) VALUES (11)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(GeneratedRebindPath)(&gc_GeneratedRebindSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibAssert(bool(ApplyResult), ==, false);
+				DMibExpect
+					(
+						ApplyResult.f_GetExceptionStr().f_Find("SQLite table 'generated_rebind_child', which the schema does not declare, references column 'generated_rebind.code_key'")
+						>= aint(0)
+						, ==
+						, true
+					)
+				;
+
+				auto Parent = co_await Version2Database.f_QueryRaw
+					(
+						CStr("SELECT Parent_.id AS value FROM generated_rebind_child AS Child_ JOIN generated_rebind AS Parent_ ON Parent_.code_key = Child_.parent_key")
+					)
+				;
+				DMibAssert(Parent.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(Parent.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+				co_return {};
+			};
+
+			DMibTestCategory("Primary key change refuses to retarget a reference that names no columns") -> TCFuture<void>
+			{
+				CStr ImplicitReferencePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDatabaseImplicitReference.sqlite";
+				fg_DeleteSqliteDatabaseFiles(ImplicitReferencePath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(ImplicitReferencePath)(&gc_ImplicitReferenceV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE TABLE implicit_reference_child (parent_id INTEGER REFERENCES implicit_reference_parent)"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO implicit_reference_parent (id, code) VALUES (1, 2), (2, 1)"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO implicit_reference_child (parent_id) VALUES (1)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(ImplicitReferencePath)(&gc_ImplicitReferenceSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, false);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("without naming its columns") >= aint(0), ==, true);
+
+				auto PrimaryKey = co_await Version2Database.f_QueryRaw(CStr("SELECT name AS value FROM pragma_table_info('implicit_reference_parent') WHERE pk > 0"));
+				DMibAssert(PrimaryKey.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(PrimaryKey.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("id"));
+
+				co_return {};
+			};
+
 			co_return {};
 		};
 
@@ -1424,6 +2903,121 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 			fg_DeleteSqliteDatabaseFiles(DatabasePath);
 
 			co_await NDatabaseBackend::fg_TestSqlDatabaseDropColumnRedeclared(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			DMibTestCategory("An undeclared index on the dropped column goes with it") -> TCFuture<void>
+			{
+				CStr IndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDropColumnRedeclaredIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(IndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(IndexPath)(&NDatabaseBackend::gc_DropRedeclareV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX drop_redeclare_priority ON drop_redeclare_test (priority)"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO drop_redeclare_test (id, name, priority) VALUES (1, 'name-one', 'high'), (2, 'name-two', 'low')"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(IndexPath)(&NDatabaseBackend::gc_DropRedeclareV2SchemaVersions));
+				co_await Version2Database.f_Open();
+				co_await Version2Database.f_ApplySchema();
+
+				auto Indexes = co_await Version2Database.f_QueryRaw(CStr("SELECT count(*) AS value FROM sqlite_master WHERE type = 'index' AND name = 'drop_redeclare_priority'"));
+				DMibExpect(Indexes.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(0));
+
+				auto Priorities = co_await Version2Database.f_QueryRaw(CStr("SELECT count(*) AS value FROM drop_redeclare_test WHERE priority = 0"));
+				DMibExpect(Priorities.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(2));
+
+				co_return {};
+			};
+
+			DMibTestCategory("An undeclared unique index whose WHERE clause names the dropped column with a keyword is refused") -> TCFuture<void>
+			{
+				CStr IndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDropColumnRedeclaredKeywordIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(IndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(IndexPath)(&gc_DropRedeclareKeywordV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX drop_redeclare_keyword_name ON drop_redeclare_keyword (name) WHERE offset > 0"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO drop_redeclare_keyword (id, name, \"offset\") VALUES (1, 'name-one', 1)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(IndexPath)(&gc_DropRedeclareKeywordSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, false);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("unique index 'drop_redeclare_keyword_name' may use column"), >=, aint(0));
+
+				auto DuplicateResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO drop_redeclare_keyword (id, name, \"offset\") VALUES (2, 'name-one', 1)")).f_Wrap();
+				DMibExpect(bool(DuplicateResult), ==, false);
+
+				co_return {};
+			};
+
+			DMibTestCategory("An undeclared nonunique index whose WHERE clause names the dropped column with a keyword is refused") -> TCFuture<void>
+			{
+				CStr IndexPath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDropColumnRedeclaredKeywordNonuniqueIndex.sqlite";
+				fg_DeleteSqliteDatabaseFiles(IndexPath);
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(IndexPath)(&gc_DropRedeclareKeywordV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(CStr("CREATE INDEX drop_redeclare_keyword_name ON drop_redeclare_keyword (name) WHERE offset > 0"));
+					co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO drop_redeclare_keyword (id, name, \"offset\") VALUES (1, 'name-one', 1)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(IndexPath)(&gc_DropRedeclareKeywordSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, false);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("index 'drop_redeclare_keyword_name' may use column 'drop_redeclare_keyword.offset'"), >=, aint(0));
+
+				auto Offsets = co_await Version2Database.f_QueryRaw(CStr("SELECT \"offset\" AS value FROM drop_redeclare_keyword WHERE id = 1"));
+				DMibExpect(Offsets.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+				co_return {};
+			};
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration rebuilds a table before it drops a column that the schema declares again") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRebuildBeforeDropRedeclared.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			co_await NDatabaseBackend::fg_TestSqlDatabaseRebuildBeforeDropOfRedeclaredColumn(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration rebuilds a table before it drops a column that the previous version leaves out") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRebuildBeforeDropOmitted.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			co_await NDatabaseBackend::fg_TestSqlDatabaseRebuildBeforeDropOfOmittedColumn(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration rebuilds and renames a table before it drops a column that the previous version leaves out") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRebuildBeforeDropOmittedMoved.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			co_await NDatabaseBackend::fg_TestSqlDatabaseRebuildBeforeDropOfOmittedColumnAfterRename(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration drops a column that the previous version leaves out while the CHECK changes") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteDropOmittedCheck.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			co_await NDatabaseBackend::fg_TestSqlDatabaseDropOmittedColumnWithChangedCheck(fg_CreateSqliteBackendFactory(DatabasePath));
 
 			co_return {};
 		};
@@ -1561,6 +3155,37 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 			co_return {};
 		};
 
+		DMibTestSuite("SQLite renames a column named by an unquoted keyword in a CHECK and a generated column") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRenameKeyword.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+			auto fCreateBackend = fg_CreateSqliteBackendFactory(DatabasePath);
+
+			{
+				CSqlDatabaseClient Version1Database(fCreateBackend(&gc_RenameKeywordV1SchemaVersions));
+				co_await Version1Database.f_Open();
+				co_await Version1Database.f_ApplySchema();
+
+				co_await Version1Database.f_ExecuteRaw(CStr("INSERT INTO rename_keyword (id, offset) VALUES (1, 3)"));
+			}
+
+			CSqlDatabaseClient Version2Database(fCreateBackend(&gc_RenameKeywordSchemaVersions));
+			co_await Version2Database.f_Open();
+			auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+			if (!ApplyResult)
+				DMibExpect(ApplyResult.f_GetExceptionStr(), ==, CStr());
+			DMibAssert(bool(ApplyResult), ==, true);
+
+			CSqlRawResult Doubled = co_await Version2Database.f_QueryRaw(CStr("SELECT doubled FROM rename_keyword WHERE id = 1"));
+			DMibAssert(Doubled.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(Doubled.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(6));
+
+			auto NegativeResult = co_await Version2Database.f_ExecuteRaw(CStr("INSERT INTO rename_keyword (id, position) VALUES (2, -1)")).f_Wrap();
+			DMibExpect(bool(NegativeResult), ==, false);
+
+			co_return {};
+		};
+
 		DMibTestSuite("SQLite adopts an existing untracked table") -> TCFuture<void>
 		{
 			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteAdoptUntrackedTable.sqlite";
@@ -1689,6 +3314,799 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 				DMibExpect(bool(ApplyResult), ==, Case.m_bAdopted);
 				if (!ApplyResult)
 					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("COLLATE NOCASE") >= aint(0), ==, true);
+			}
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite schema adoption keeps the case of a string default") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pCreateSql;
+				bool m_bAdopted;
+			};
+
+			// The schema declares the default "pending".
+			static constexpr CCase c_Cases[] =
+				{
+					{"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT \"pending\")", true}
+					, {"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending')", true}
+					, {"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT pending)", true}
+					, {"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT \"Pending\")", false}
+					, {"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'Pending')", false}
+					, {"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT Pending)", false}
+					, {"CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT [Pending])", false}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pCreateSql));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteAdoptStringDefault{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_AdoptStringDefaultSchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pCreateSql));
+					co_await Database.f_ExecuteRaw(CStr("INSERT INTO adopt_string_default (id) VALUES (1)"));
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_AdoptStringDefaultSchemaVersions));
+				co_await Database.f_Open();
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, Case.m_bAdopted);
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("fills column 'status' with a default") >= aint(0), ==, true);
+			}
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite schema adoption rejects a collation change that an expression uses") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				ICSqlSchemaVersions const *m_pSchemaVersions;
+				ch8 const *m_pCreateSql;
+				ch8 const *m_pIndexSql;
+				ch8 const *m_pInsertSql;
+				ch8 const *m_pCheckSql;
+				ch8 const *m_pExpectedValue;
+				ch8 const *m_pRejectedInsertSql;
+				ch8 const *m_pExpectedError;
+				bool m_bAdopted;
+			};
+
+			// A NOCASE comparison would make the generated value 1, the CHECK would accept 'DRAFT', and the partial index would stop covering 'OFF'.
+			static constexpr CCase c_Cases[] =
+				{
+					{
+						"Generated column"
+						, &gc_AdoptCollationGeneratedSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, name TEXT NOT NULL, featured INTEGER GENERATED ALWAYS AS (name = 'featured') STORED)"
+						, nullptr
+						, "INSERT INTO adopt_collation (id, name) VALUES (1, 'Featured')"
+						, "SELECT CAST(featured AS TEXT) AS value FROM adopt_collation"
+						, "0"
+						, nullptr
+						, "would change that expression's results"
+						, false
+					}
+					,
+					{
+						"Generated column with the declared collation"
+						, &gc_AdoptCollationGeneratedSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, featured INTEGER GENERATED ALWAYS AS (name = 'featured') STORED)"
+						, nullptr
+						, "INSERT INTO adopt_collation (id, name) VALUES (1, 'Featured')"
+						, "SELECT CAST(featured AS TEXT) AS value FROM adopt_collation"
+						, "1"
+						, nullptr
+						, nullptr
+						, true
+					}
+					,
+					{
+						"Generated column that uses a column named like a keyword"
+						, &gc_AdoptCollationKeywordGeneratedSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, offset TEXT NOT NULL, featured INTEGER GENERATED ALWAYS AS (offset = 'featured') STORED)"
+						, nullptr
+						, "INSERT INTO adopt_collation (id, offset) VALUES (1, 'Featured')"
+						, "SELECT CAST(featured AS TEXT) AS value FROM adopt_collation"
+						, "0"
+						, nullptr
+						, "would change that expression's results"
+						, false
+					}
+					,
+					{
+						"CHECK"
+						, &gc_AdoptCollationCheckSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, value TEXT NOT NULL CHECK (value IN ('draft', 'done')))"
+						, nullptr
+						, "INSERT INTO adopt_collation (id, value) VALUES (1, 'draft')"
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM adopt_collation"
+						, "1"
+						, "INSERT INTO adopt_collation (id, value) VALUES (2, 'DRAFT')"
+						, "would change that expression's results"
+						, false
+					}
+					,
+					{
+						"Partial unique index"
+						, &gc_AdoptCollationIndexSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"
+						, "CREATE UNIQUE INDEX adopt_collation_value ON adopt_collation (value) WHERE value <> 'off'"
+						, "INSERT INTO adopt_collation (id, value) VALUES (1, 'OFF')"
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM adopt_collation"
+						, "1"
+						, "INSERT INTO adopt_collation (id, value) VALUES (2, 'OFF')"
+						, "whose collation or affinity the schema changes"
+						, false
+					}
+					,
+					{
+						"Collation of a column whose definition names it with a single-quoted string"
+						, &gc_AdoptCollationIndexSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, 'value' TEXT NOT NULL COLLATE RTRIM)"
+						, nullptr
+						, "INSERT INTO adopt_collation (id, value) VALUES (1, 'OFF')"
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM adopt_collation WHERE value = 'OFF  '"
+						, "1"
+						, nullptr
+						, "COLLATE RTRIM on column 'value'"
+						, false
+					}
+					,
+					{
+						"Generated column whose definition names it with a single-quoted string"
+						, &gc_AdoptCollationGeneratedSchemaVersions
+						, "CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, 'featured' INTEGER GENERATED ALWAYS AS (name = 'other') STORED)"
+						, nullptr
+						, "INSERT INTO adopt_collation (id, name) VALUES (1, 'Other')"
+						, "SELECT CAST(featured AS TEXT) AS value FROM adopt_collation"
+						, "1"
+						, nullptr
+						, "generates column 'featured' as"
+						, false
+					}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pName));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteAdoptCollationExpression{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pSchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pCreateSql));
+					if (Case.m_pIndexSql)
+						co_await Database.f_ExecuteRaw(CStr(Case.m_pIndexSql));
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pInsertSql));
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pSchemaVersions));
+				co_await Database.f_Open();
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, Case.m_bAdopted);
+				if (!ApplyResult && !Case.m_bAdopted)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find(Case.m_pExpectedError) >= aint(0), ==, true);
+
+				auto Value = co_await Database.f_QueryRaw(CStr(Case.m_pCheckSql));
+				DMibAssert(Value.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(Value.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr(Case.m_pExpectedValue));
+
+				if (Case.m_pRejectedInsertSql)
+				{
+					auto RejectedResult = co_await Database.f_ExecuteRaw(CStr(Case.m_pRejectedInsertSql)).f_Wrap();
+					DMibExpect(bool(RejectedResult), ==, false);
+				}
+			}
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite schema adoption rejects an added column that takes over a name of a live expression") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				ICSqlSchemaVersions const *m_pSchemaVersions;
+				ch8 const *m_rSetupSql[3];
+				ch8 const *m_pCheckSql;
+				ch8 const *m_pExpectedValue;
+				ch8 const *m_pExpectedError;
+			};
+
+			// The added column true has the default 0, so TRUE would read 0 instead of 1 after the rebuild.
+			static constexpr CCase c_Cases[] =
+				{
+					{
+						"Generated column"
+						, &gc_AdoptCaptureGeneratedSchemaVersions
+						, {"CREATE TABLE adopt_capture (id INTEGER PRIMARY KEY, flag INTEGER GENERATED ALWAYS AS (TRUE) STORED)", "INSERT INTO adopt_capture (id) VALUES (1)", nullptr}
+						, "SELECT CAST(flag AS TEXT) AS value FROM adopt_capture"
+						, "1"
+						, "reads 'true' in (TRUE) as something other than a column"
+					}
+					,
+					{
+						"Partial index"
+						, &gc_AdoptCaptureSchemaVersions
+						,
+						{
+							"CREATE TABLE adopt_capture (id INTEGER PRIMARY KEY)"
+							, "CREATE INDEX adopt_capture_all ON adopt_capture (id) WHERE TRUE"
+							, "INSERT INTO adopt_capture (id) VALUES (1)"
+						}
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'adopt_capture_all'"
+						, "1"
+						, "SQLite index 'adopt_capture_all' reads 'true' as something other than a column"
+					}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pName));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteAdoptCapture{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pSchemaVersions));
+					co_await Database.f_Open();
+					for (ch8 const *pSql : Case.m_rSetupSql)
+					{
+						if (pSql)
+							co_await Database.f_ExecuteRaw(CStr(pSql));
+					}
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pSchemaVersions));
+				co_await Database.f_Open();
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpectFalse(bool(ApplyResult));
+				if (!ApplyResult)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find(Case.m_pExpectedError) >= aint(0), ==, true);
+
+				auto Value = co_await Database.f_QueryRaw(CStr(Case.m_pCheckSql));
+				DMibAssert(Value.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(Value.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr(Case.m_pExpectedValue));
+			}
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite rebuild keeps untracked triggers, views and foreign keys only when they keep their meaning") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				ICSqlSchemaVersions const *m_pVersion1; // Applied before the setup, or null to adopt the tables that the setup creates.
+				ICSqlSchemaVersions const *m_pSchemaVersions;
+				ch8 const *m_rSetupSql[3];
+				ch8 const *m_pAfterSql;                 // Runs after a successful application.
+				ch8 const *m_pCheckSql;
+				ch8 const *m_pExpectedValue;
+				ch8 const *m_pExpectedError;            // Null when the application succeeds.
+			};
+
+			static constexpr CCase c_Cases[] =
+				{
+					{
+						"View that selects distinct values of a column that custom SQL gives another collation"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeCustomCollationSchemaVersions
+						,
+						{
+							"INSERT INTO raw_change (id, note) VALUES (1, 'a'), (2, 'A')"
+							, "CREATE VIEW raw_change_distinct AS SELECT DISTINCT note FROM raw_change"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM raw_change_distinct"
+						, "2"
+						, "is used by view 'raw_change_distinct'"
+					}
+					,
+					{
+						"Trigger that fills another table by column name while the column list stays"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeSameSchemaVersions
+						,
+						{
+							"CREATE TABLE raw_change_audit (id INTEGER)"
+							, "CREATE TRIGGER raw_change_insert AFTER INSERT ON raw_change BEGIN INSERT INTO raw_change_audit (id) VALUES (NEW.id); END"
+						}
+						, "INSERT INTO raw_change (id) VALUES (1)"
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM raw_change_audit"
+						, "1"
+						, nullptr
+					}
+					,
+					{
+						"View that selects all columns while the column list stays"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeSameSchemaVersions
+						, {"CREATE VIEW raw_change_all AS SELECT * FROM raw_change", nullptr}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM pragma_table_info('raw_change_all')"
+						, "2"
+						, nullptr
+					}
+					,
+					{
+						"Trigger that fills another table by column name while the column list changes"
+						, &NDatabaseBackend::gc_RebuildVersion1SchemaVersions
+						, &NDatabaseBackend::gc_RebuildSchemaVersions
+						,
+						{
+							"CREATE TABLE rebuild_audit (token TEXT)"
+							, "CREATE TRIGGER rebuild_audit_insert AFTER INSERT ON rebuild_test BEGIN INSERT INTO rebuild_audit (token) VALUES (NEW.token); END"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'rebuild_audit_insert'"
+						, "1"
+						, "is used by trigger 'rebuild_audit_insert'"
+					}
+					,
+					{
+						"Trigger that copies the table by position"
+						, &NDatabaseBackend::gc_RebuildVersion1SchemaVersions
+						, &NDatabaseBackend::gc_RebuildSchemaVersions
+						,
+						{
+							"CREATE TABLE rebuild_audit (a, b, c)"
+							, "CREATE TRIGGER rebuild_audit_insert AFTER INSERT ON rebuild_test BEGIN INSERT INTO rebuild_audit SELECT * FROM rebuild_test WHERE id = NEW.id; END"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'rebuild_audit_insert'"
+						, "1"
+						, "is used by trigger 'rebuild_audit_insert'"
+					}
+					,
+					{
+						"Trigger of another table that inserts without a column list"
+						, &NDatabaseBackend::gc_RebuildVersion1SchemaVersions
+						, &NDatabaseBackend::gc_RebuildSchemaVersions
+						,
+						{
+							"CREATE TABLE rebuild_feed (token TEXT)"
+							, "CREATE TRIGGER rebuild_feed_insert AFTER INSERT ON rebuild_feed BEGIN INSERT INTO rebuild_test VALUES (NULL, NEW.token, 'fed'); END"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'rebuild_feed_insert'"
+						, "1"
+						, "is used by trigger 'rebuild_feed_insert'"
+					}
+					,
+					{
+						"View that selects all columns while the column list changes"
+						, &NDatabaseBackend::gc_RebuildVersion1SchemaVersions
+						, &NDatabaseBackend::gc_RebuildSchemaVersions
+						, {"CREATE VIEW rebuild_plain_view AS SELECT * FROM rebuild_test", nullptr}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM pragma_table_info('rebuild_plain_view')"
+						, "3"
+						, "is used by view 'rebuild_plain_view'"
+					}
+					,
+					{
+						"View whose natural join gains a column"
+						, &gc_RawChangeNarrowSchemaVersions
+						, &gc_RawChangeAddSchemaVersions
+						,
+						{
+							"CREATE TABLE raw_change_labels (id INTEGER, note TEXT)"
+							, "CREATE VIEW raw_change_natural AS SELECT raw_change.id FROM raw_change NATURAL JOIN raw_change_labels"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'raw_change_natural'"
+						, "1"
+						, "is used by view 'raw_change_natural'"
+					}
+					,
+					{
+						"View that orders by column position while the columns move"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeReorderSchemaVersions
+						, {"CREATE VIEW raw_change_first AS SELECT * FROM raw_change ORDER BY 1 LIMIT 1", nullptr}
+						, nullptr
+						, "SELECT name AS value FROM pragma_table_info('raw_change') WHERE cid = 0"
+						, "id"
+						, "is used by view 'raw_change_first'"
+					}
+					,
+					{
+						"View that names the columns of a common table expression while the columns move"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeReorderSchemaVersions
+						, {"CREATE VIEW raw_change_feed AS WITH feed(a, b) AS (SELECT * FROM raw_change) SELECT b FROM feed", nullptr}
+						, nullptr
+						, "SELECT name AS value FROM pragma_table_info('raw_change') WHERE cid = 0"
+						, "id"
+						, "is used by view 'raw_change_feed'"
+					}
+					,
+					{
+						"Trigger of a column that the migration replaces with one of the same name"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeReplaceSchemaVersions
+						,
+						{
+							"CREATE TABLE raw_change_audit (id INTEGER)"
+							, "CREATE TRIGGER raw_change_note AFTER UPDATE OF note ON raw_change BEGIN INSERT INTO raw_change_audit (id) VALUES (NEW.id); END"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'raw_change_note'"
+						, "1"
+						, "is used by trigger 'raw_change_note'"
+					}
+					,
+					{
+						"Trigger that compares a column whose collation changes"
+						, nullptr
+						, &gc_AdoptCollationIndexSchemaVersions
+						,
+						{
+							"CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"
+							, "CREATE TRIGGER adopt_collation_guard BEFORE INSERT ON adopt_collation WHEN NEW.value = 'off' BEGIN SELECT RAISE(ABORT, 'off'); END"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'adopt_collation_guard'"
+						, "1"
+						, "is used by trigger 'adopt_collation_guard'"
+					}
+					,
+					{
+						"Trigger that leaves a column whose collation changes alone"
+						, nullptr
+						, &gc_AdoptCollationIndexSchemaVersions
+						,
+						{
+							"CREATE TABLE adopt_collation (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"
+							, "CREATE TRIGGER adopt_collation_guard BEFORE INSERT ON adopt_collation WHEN NEW.id < 0 BEGIN SELECT RAISE(ABORT, 'negative'); END"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'adopt_collation_guard'"
+						, "1"
+						, "is used by trigger 'adopt_collation_guard'"
+					}
+					,
+					{
+						"View that names an index that the rebuild leaves out with INDEXED BY"
+						, &NDatabaseBackend::gc_RemovedIndexV1SchemaVersions
+						, &NDatabaseBackend::gc_RemovedIndexV2SchemaVersions
+						, {"CREATE VIEW removed_index_view AS SELECT code FROM removed_index_rebuild INDEXED BY idx_removed_index_rebuild_code WHERE code > ''"}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM removed_index_view"
+						, "0"
+						, "view 'removed_index_view' uses index 'idx_removed_index_rebuild_code' with INDEXED BY"
+					}
+					,
+					{
+						"Trigger that names an index that the migration drops with INDEXED BY"
+						, &NDatabaseBackend::gc_RemovedIndexV1SchemaVersions
+						, &NDatabaseBackend::gc_RemovedIndexV2SchemaVersions
+						,
+						{
+							"CREATE TABLE removed_index_audit (code TEXT)"
+							, "CREATE TRIGGER removed_index_lookup AFTER INSERT ON removed_index_audit BEGIN "
+							"SELECT count(*) FROM removed_index_sync INDEXED BY idx_removed_index_sync_code WHERE code = NEW.code; END"
+							, "INSERT INTO removed_index_audit (code) VALUES ('a')"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM removed_index_audit"
+						, "1"
+						, "trigger 'removed_index_lookup' uses index 'idx_removed_index_sync_code' with INDEXED BY"
+					}
+					,
+					{
+						"View that names an index with INDEXED BY on the table that the migration moves the index from"
+						, &NDatabaseBackend::gc_RemovedIndexV1SchemaVersions
+						, &NDatabaseBackend::gc_RemovedIndexV2SchemaVersions
+						, {"CREATE VIEW moved_index_view AS SELECT note FROM removed_index_sync INDEXED BY idx_removed_index_moved WHERE note > ''"}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM sqlite_master WHERE name = 'idx_removed_index_moved' AND tbl_name = 'removed_index_sync'"
+						, "1"
+						, "view 'moved_index_view' uses index 'idx_removed_index_moved' with INDEXED BY on table 'removed_index_sync'"
+					}
+					,
+					{
+						"Views that name kept indexes with INDEXED BY after aliases and on a WITHOUT ROWID primary key"
+						, &NDatabaseBackend::gc_RemovedIndexV1SchemaVersions
+						, &NDatabaseBackend::gc_RemovedIndexV2SchemaVersions
+						,
+						{
+							"CREATE TABLE raw_inventory (code TEXT PRIMARY KEY, amount INTEGER) WITHOUT ROWID"
+							, "CREATE VIEW raw_inventory_view AS SELECT code FROM raw_inventory INDEXED BY sqlite_autoindex_raw_inventory_1"
+							, "CREATE VIEW removed_index_alias_view AS SELECT r.name FROM main.removed_index_rebuild AS r INDEXED BY idx_removed_index_rebuild_name "
+							"JOIN removed_index_sync s INDEXED BY idx_removed_index_sync_name ON s.name = r.name"
+						}
+						, nullptr
+						, "SELECT CAST((SELECT count(*) FROM raw_inventory_view) + (SELECT count(*) FROM removed_index_alias_view) AS TEXT) AS value"
+						, "0"
+						, nullptr
+					}
+					,
+					{
+						"Adoption that replaces an inline UNIQUE constraint with a declared index that a view names with INDEXED BY"
+						, nullptr
+						, &NDatabaseBackend::gc_UntrackedUniqueV2SchemaVersions<ESqlIndexFlag::mc_Unique>
+						,
+						{
+							"CREATE TABLE untracked_unique (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE)"
+							, "CREATE VIEW untracked_unique_view AS SELECT code FROM untracked_unique INDEXED BY sqlite_autoindex_untracked_unique_1"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM untracked_unique_view"
+						, "0"
+						, "view 'untracked_unique_view' uses index 'sqlite_autoindex_untracked_unique_1' with INDEXED BY"
+					}
+					,
+					{
+						"Kept trigger that a later backfill fires and that names a declared index with INDEXED BY"
+						, &NDatabaseBackend::gc_RemovedIndexV1SchemaVersions
+						, &NDatabaseBackend::gc_RemovedIndexBackfillV2SchemaVersions
+						,
+						{
+							"INSERT INTO removed_index_rebuild (code, name, label, note) VALUES ('a', 'a', 'a', 'a')"
+							, "CREATE TRIGGER removed_index_backfill_lookup AFTER UPDATE OF note ON removed_index_rebuild BEGIN "
+							"SELECT count(*) FROM removed_index_rebuild INDEXED BY idx_removed_index_rebuild_name WHERE name = NEW.name; END"
+						}
+						, nullptr
+						, "SELECT note AS value FROM removed_index_rebuild"
+						, "a"
+						, "no such index: idx_removed_index_rebuild_name"
+					}
+					,
+					{
+						"Column that raw SQL added with the declared definition"
+						, &gc_RawChangeNarrowSchemaVersions
+						, &gc_RawChangeAddSchemaVersions
+						, {"ALTER TABLE raw_change ADD COLUMN note TEXT", "INSERT INTO raw_change (id, note) VALUES (1, 'kept')"}
+						, nullptr
+						, "SELECT note AS value FROM raw_change"
+						, "kept"
+						, nullptr
+					}
+					,
+					{
+						"Column that raw SQL added with a NOT NULL that the schema does not declare"
+						, &gc_RawChangeNarrowSchemaVersions
+						, &gc_RawChangeAddSchemaVersions
+						, {"ALTER TABLE raw_change ADD COLUMN note TEXT NOT NULL DEFAULT 'pending'", nullptr}
+						, nullptr
+						, "SELECT CAST(\"notnull\" AS TEXT) AS value FROM pragma_table_info('raw_change') WHERE name = 'note'"
+						, "1"
+						, "has 'note TEXT NOT NULL DEFAULT 'pending'', which its declaration in the previous schema version does not create"
+					}
+					,
+					{
+						"Table that raw SQL created again as declared"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeSameSchemaVersions
+						, {"DROP TABLE raw_change", "CREATE TABLE raw_change (id INTEGER PRIMARY KEY, note TEXT)"}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM schema_migrations"
+						, "2"
+						, nullptr
+					}
+					,
+					{
+						"Table that raw SQL created again with a CHECK"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeSameSchemaVersions
+						, {"DROP TABLE raw_change", "CREATE TABLE raw_change (id INTEGER PRIMARY KEY, note TEXT CHECK (note <> ''))"}
+						, nullptr
+						, "SELECT sql AS value FROM sqlite_master WHERE name = 'raw_change'"
+						, "CREATE TABLE raw_change (id INTEGER PRIMARY KEY, note TEXT CHECK (note <> ''))"
+						, "has 'note TEXT CHECK (note <> '')', which its declaration in the previous schema version does not create"
+					}
+					,
+					{
+						"Table that raw SQL created again with the declared string default in other quotes"
+						, &gc_AdoptStringDefaultSchemaVersions
+						, &gc_RebuildStringDefaultSchemaVersions
+						, {"DROP TABLE adopt_string_default", "CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending')"}
+						, "INSERT INTO adopt_string_default (id) VALUES (1)"
+						, "SELECT status AS value FROM adopt_string_default"
+						, "pending"
+						, nullptr
+					}
+					,
+					{
+						"Table that raw SQL created again with a quoted string default in another case"
+						, &gc_AdoptStringDefaultSchemaVersions
+						, &gc_RebuildStringDefaultSchemaVersions
+						, {"DROP TABLE adopt_string_default", "CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT \"Pending\")"}
+						, nullptr
+						, "SELECT dflt_value AS value FROM pragma_table_info('adopt_string_default') WHERE name = 'status'"
+						, "\"Pending\""
+						, "has 'status TEXT NOT NULL DEFAULT \"Pending\"', which its declaration in the previous schema version does not create"
+					}
+					,
+					{
+						"Table that raw SQL created again with a lone name default in another case"
+						, &gc_AdoptStringDefaultSchemaVersions
+						, &gc_RebuildStringDefaultSchemaVersions
+						, {"DROP TABLE adopt_string_default", "CREATE TABLE adopt_string_default (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT Pending)"}
+						, nullptr
+						, "SELECT dflt_value AS value FROM pragma_table_info('adopt_string_default') WHERE name = 'status'"
+						, "Pending"
+						, "has 'status TEXT NOT NULL DEFAULT Pending', which its declaration in the previous schema version does not create"
+					}
+					,
+					{
+						"Table that raw SQL created again without a declared column"
+						, &gc_RawChangeV1SchemaVersions
+						, &gc_RawChangeSameSchemaVersions
+						, {"DROP TABLE raw_change", "CREATE TABLE raw_change (id INTEGER PRIMARY KEY)"}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM pragma_table_info('raw_change')"
+						, "1"
+						, "lacks '\"note\" TEXT', which its declaration in the previous schema version creates"
+					}
+					,
+					{
+						"Foreign key of an undeclared table to a column whose collation changes"
+						, nullptr
+						, &gc_AdoptCollationUniqueSchemaVersions
+						,
+						{
+							"CREATE TABLE adopt_collation_unique (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)"
+							, "CREATE TABLE adopt_collation_child (value TEXT REFERENCES adopt_collation_unique (value))"
+						}
+						, nullptr
+						, "SELECT sql AS value FROM sqlite_master WHERE name = 'adopt_collation_unique'"
+						, "CREATE TABLE adopt_collation_unique (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)"
+						, "references column 'adopt_collation_unique.value'"
+					}
+					,
+					{
+						"Foreign key of an undeclared table to an unchanged column"
+						, nullptr
+						, &gc_AdoptCollationUniqueSchemaVersions
+						,
+						{
+							"CREATE TABLE adopt_collation_unique (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)"
+							, "CREATE TABLE adopt_collation_child (parent_id INTEGER REFERENCES adopt_collation_unique (id))"
+						}
+						, nullptr
+						, "SELECT CAST(count(*) AS TEXT) AS value FROM pragma_foreign_key_list('adopt_collation_child')"
+						, "1"
+						, nullptr
+					}
+					,
+					{
+						"Foreign key of an undeclared table to a generated column whose input the migration drops and declares again"
+						, &gc_DropRedeclareGeneratedV1SchemaVersions
+						, &gc_DropRedeclareGeneratedSchemaVersions
+						,
+						{
+							"INSERT INTO drop_redeclare_generated (id, seed) VALUES (1, 1), (2, -1)"
+							, "CREATE TABLE drop_redeclare_generated_child (code INTEGER REFERENCES drop_redeclare_generated (code))"
+							, "INSERT INTO drop_redeclare_generated_child (code) VALUES (2)"
+						}
+						, nullptr
+						, "SELECT CAST(p.id AS TEXT) AS value FROM drop_redeclare_generated_child AS c JOIN drop_redeclare_generated AS p ON p.code = c.code"
+						, "1"
+						, "references column 'drop_redeclare_generated.code'"
+					}
+					,
+					{
+						"Adoption of a VIRTUAL generated column that the schema declares STORED"
+						, nullptr
+						, &NDatabaseBackend::gc_GenColV1SchemaVersions
+						, {"CREATE TABLE gen_col_test (id INTEGER PRIMARY KEY, value TEXT NOT NULL, value_lower TEXT GENERATED ALWAYS AS (lower(value)) VIRTUAL)"}
+						, nullptr
+						, "SELECT CAST(hidden AS TEXT) AS value FROM pragma_table_xinfo('gen_col_test') WHERE name = 'value_lower'"
+						, "2"
+						, "computes generated column 'value_lower' when it is read (VIRTUAL)"
+					}
+					,
+					{
+						"Migration that rebuilds a table the previous version doesn't declare"
+						, &gc_RebuildAdoptV1SchemaVersions
+						, &gc_RebuildAdoptSchemaVersions
+						, {"CREATE TABLE integer_keys (id INTEGER PRIMARY KEY, value TEXT NOT NULL CHECK (value <> ''))", nullptr}
+						, nullptr
+						, "SELECT sql AS value FROM sqlite_master WHERE name = 'integer_keys'"
+						, "CREATE TABLE integer_keys (id INTEGER PRIMARY KEY, value TEXT NOT NULL CHECK (value <> ''))"
+						, "that the schema does not declare"
+					}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pName));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteRebuildUntrackedObjects{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pVersion1 ? Case.m_pVersion1 : Case.m_pSchemaVersions));
+					co_await Database.f_Open();
+					if (Case.m_pVersion1)
+						co_await Database.f_ApplySchema();
+
+					for (ch8 const *pSql : Case.m_rSetupSql)
+					{
+						if (pSql)
+							co_await Database.f_ExecuteRaw(CStr(pSql));
+					}
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pSchemaVersions));
+				co_await Database.f_Open();
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, Case.m_pExpectedError == nullptr);
+				if (!ApplyResult && Case.m_pExpectedError)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find(Case.m_pExpectedError) >= aint(0), ==, true);
+
+				if (ApplyResult && Case.m_pAfterSql)
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pAfterSql));
+
+				auto Value = co_await Database.f_QueryRaw(CStr(Case.m_pCheckSql));
+				DMibExpect(Value.m_Rows.f_GetLen(), ==, umint(1));
+				if (Value.m_Rows.f_GetLen() == 1)
+					DMibExpect(Value.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr(Case.m_pExpectedValue));
+			}
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite schema adoption rejects text in a column declared as BLOB") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pCreateSql;
+				ch8 const *m_pInsertSql;
+				bool m_bAdopted;
+			};
+
+			// Text copied into a BLOB column stays text, which a bound blob of the same bytes neither finds nor collides with.
+			static constexpr CCase c_Cases[] =
+				{
+					{"CREATE TABLE adopt_blob (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)", "INSERT INTO adopt_blob (id, value) VALUES (1, 'abc')", false}
+					, {"CREATE TABLE adopt_blob (id INTEGER PRIMARY KEY, value BLOB NOT NULL UNIQUE)", "INSERT INTO adopt_blob (id, value) VALUES (1, x'616263')", true}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pCreateSql));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteAdoptBlob{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_AdoptBlobSchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pCreateSql));
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pInsertSql));
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_AdoptBlobSchemaVersions));
+				co_await Database.f_Open();
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, Case.m_bAdopted);
+				if (!ApplyResult && !Case.m_bAdopted)
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("would convert its values") >= aint(0), ==, true);
 			}
 
 			co_return {};
@@ -1859,6 +4277,119 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 			fg_DeleteSqliteDatabaseFiles(DatabasePath);
 
 			co_await NDatabaseBackend::fg_TestSqlDatabaseRemovedIndexes(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration keeps an untracked unique index") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteUntrackedUniqueIndex.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			co_await NDatabaseBackend::fg_TestSqlDatabaseUntrackedUniqueIndex(fg_CreateSqliteBackendFactory(DatabasePath));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite declared unique index replaces a live index of its name in another collation than custom SQL gives the column") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				ch8 const *m_pInsertSql;
+				bool m_bApplied;
+			};
+
+			static constexpr CCase c_Cases[] =
+				{
+					{"Codes that differ in case are rejected after the upgrade", "INSERT INTO custom_collation_index (id, code) VALUES (1, 'alpha')", true}
+					, {"Codes that differ in case refuse the upgrade", "INSERT INTO custom_collation_index (id, code) VALUES (1, 'alpha'), (2, 'ALPHA')", false}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pName));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteCustomCollationIndex{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_CustomCollationIndexV1SchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ApplySchema();
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pInsertSql));
+					co_await Database.f_ExecuteRaw(CStr("CREATE UNIQUE INDEX idx_custom_collation_index_code ON custom_collation_index (code COLLATE BINARY)"));
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_CustomCollationIndexV2SchemaVersions));
+				co_await Database.f_Open();
+				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+				DMibExpect(bool(ApplyResult), ==, Case.m_bApplied);
+
+				auto Version = co_await Database.f_QueryRaw(CStr("SELECT CAST(count(*) AS TEXT) AS value FROM schema_migrations WHERE id = 'custom_collation_index_0002'"));
+				DMibAssert(Version.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(Version.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr(Case.m_bApplied ? "1" : "0"));
+
+				if (Case.m_bApplied)
+				{
+					auto DuplicateResult = co_await Database.f_ExecuteRaw(CStr("INSERT INTO custom_collation_index (id, code) VALUES (3, 'ALPHA')")).f_Wrap();
+					DMibExpect(bool(DuplicateResult), ==, false);
+				}
+			}
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite declared index replaces a live index of its name with descending keys") -> TCFuture<void>
+		{
+			struct CCase
+			{
+				ch8 const *m_pName;
+				ICSqlSchemaVersions const *m_pSchemaVersions;
+				ch8 const *m_pCreateIndexSql;
+			};
+
+			static constexpr CCase c_Cases[] =
+				{
+					{
+						"Nonunique"
+						, &NDatabaseBackend::gc_UntrackedUniqueV2SchemaVersions<ESqlIndexFlag::mc_None>
+						, "CREATE INDEX idx_untracked_unique_code ON untracked_unique (code DESC)"
+					}
+					,
+					{
+						"Unique"
+						, &NDatabaseBackend::gc_UntrackedUniqueV2SchemaVersions<ESqlIndexFlag::mc_Unique>
+						, "CREATE UNIQUE INDEX idx_untracked_unique_code ON untracked_unique (code DESC)"
+					}
+				}
+			;
+
+			for (umint iCase = 0; iCase < fg_ArraySize(c_Cases); ++iCase)
+			{
+				auto const &Case = c_Cases[iCase];
+				DMibTestPath(CStr(Case.m_pName));
+
+				// Windows cannot delete the database while a client from an earlier iteration still has it open.
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteDescendingIndex{}.sqlite"_f << iCase);
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				{
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_UntrackedUniqueV1SchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ApplySchema();
+					co_await Database.f_ExecuteRaw(CStr(Case.m_pCreateIndexSql));
+				}
+
+				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(Case.m_pSchemaVersions));
+				co_await Database.f_Open();
+				co_await Database.f_ApplySchema();
+
+				auto Descending = co_await Database.f_QueryRaw(CStr("SELECT CAST(count(*) AS TEXT) AS value FROM pragma_index_xinfo('idx_untracked_unique_code') WHERE key AND \"desc\""));
+				DMibAssert(Descending.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(Descending.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("0"));
+			}
 
 			co_return {};
 		};
@@ -2288,6 +4819,16 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 				co_return {};
 			};
 
+			DMibTestCategory("Rebuild keeps a column dropped after a table rename") -> TCFuture<void>
+			{
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRebuildRenameDropLaterColumn.sqlite";
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+				co_await NDatabaseBackend::fg_TestSqlDatabaseRebuildKeepsColumnDroppedAfterTableRename(fg_CreateSqliteBackendFactory(DatabasePath));
+
+				co_return {};
+			};
+
 			DMibTestCategory("Rebuild of a table that a later rename moves away") -> TCFuture<void>
 			{
 				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRebuildRenamedAway.sqlite";
@@ -2304,6 +4845,16 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 				fg_DeleteSqliteDatabaseFiles(DatabasePath);
 
 				co_await NDatabaseBackend::fg_TestSqlDatabaseHistoryGapValidation(fg_CreateSqliteBackendFactory(DatabasePath));
+
+				co_return {};
+			};
+
+			DMibTestCategory("Reordered applied history") -> TCFuture<void>
+			{
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteHistoryOrder.sqlite";
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+				co_await NDatabaseBackend::fg_TestSqlDatabaseHistoryOrderValidation(fg_CreateSqliteBackendFactory(DatabasePath));
 
 				co_return {};
 			};
@@ -2399,6 +4950,154 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 				co_return {};
 			};
 
+			DMibTestCategory("A version that leaves out the INTEGER PRIMARY KEY of an adopted WITHOUT ROWID table is refused") -> TCFuture<void>
+			{
+				// The key of a rowid table fills itself, so leaving it out there keeps inserts working.
+				static constexpr ch8 const *c_Options[] = {"", "WITHOUT ROWID"};
+				for (umint iOptions = 0; iOptions < 2; ++iOptions)
+				{
+					bool bWithoutRowid = iOptions != 0;
+					DMibTestPath(bWithoutRowid ? "WITHOUT ROWID" : "rowid");
+
+					CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / (CStr::CFormat("TestSQLiteOmitWithoutRowidKey{}.sqlite") << iOptions);
+					fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+					{
+						CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_IntegerKeySchemaVersions));
+						co_await Database.f_Open();
+						co_await Database.f_ExecuteRaw(CStr::CFormat("CREATE TABLE integer_keys (id INTEGER PRIMARY KEY, value TEXT NOT NULL) {}") << c_Options[iOptions]);
+						co_await Database.f_ExecuteRaw(CStr("INSERT INTO integer_keys (id, value) VALUES (1, 'seed')"));
+						co_await Database.f_ApplySchema();
+					}
+
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_IntegerKeyOmittedSchemaVersions));
+					co_await Database.f_Open();
+					auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+					DMibExpect(bool(ApplyResult), ==, !bWithoutRowid);
+					if (!ApplyResult)
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("'integer_keys.id' requires a value"), >=, aint(0));
+
+					if (!bWithoutRowid)
+						co_await Database.f_ExecuteRaw(CStr("INSERT INTO integer_keys (value) VALUES ('added')"));
+
+					CSqlRawResult Count = co_await Database.f_QueryRaw(CStr("SELECT count(*) FROM integer_keys"));
+					DMibExpect(Count.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(bWithoutRowid ? 1 : 2));
+				}
+
+				co_return {};
+			};
+
+			DMibTestCategory("Rebuild refuses to change the rowids that a view reads") -> TCFuture<void>
+			{
+				for (umint iView = 0; iView < 2; ++iView)
+				{
+					bool bView = iView != 0;
+					DMibTestPath(bView ? "view" : "no view");
+
+					CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / (CStr::CFormat("TestSQLiteRebuildRowidView{}.sqlite") << iView);
+					fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+					{
+						CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_RowidPromotionV1SchemaVersions));
+						co_await Database.f_Open();
+						co_await Database.f_ApplySchema();
+						co_await Database.f_ExecuteRaw(CStr("INSERT INTO rowid_promotion (id, value) VALUES (42, 'answer')"));
+						if (bView)
+							co_await Database.f_ExecuteRaw(CStr("CREATE VIEW rowid_promotion_view AS SELECT rowid AS row_id, id FROM rowid_promotion"));
+					}
+
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_RowidPromotionSchemaVersions));
+					co_await Database.f_Open();
+					auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+					DMibExpect(bool(ApplyResult), ==, !bView);
+					if (!ApplyResult)
+					{
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("view 'rowid_promotion_view'"), >=, aint(0));
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("the rowids of its rows"), >=, aint(0));
+					}
+
+					CSqlRawResult Rows = co_await Database.f_QueryRaw(CStr("SELECT rowid, id FROM rowid_promotion"));
+					DMibAssert(Rows.m_Rows.f_GetLen(), ==, umint(1));
+					DMibExpect(Rows.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(bView ? 1 : 42));
+					DMibExpect(Rows.m_Rows[0].m_Values[1].f_GetAsType<int64>(), ==, int64(42));
+				}
+
+				co_return {};
+			};
+
+			DMibTestCategory("Rebuild refuses to change the rowids that a kept unique index reads") -> TCFuture<void>
+			{
+				// The rebuild moves the row from rowid 1 to rowid 42, which would take it out of the rowid index.
+				static constexpr ch8 const *c_Predicates[] = {"rowid < 10", "id < 100"};
+				for (umint iPredicate = 0; iPredicate < 2; ++iPredicate)
+				{
+					bool bRowid = iPredicate == 0;
+					DMibTestPath(bRowid ? "rowid" : "column");
+
+					CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / (CStr::CFormat("TestSQLiteRebuildRowidUniqueIndex{}.sqlite") << iPredicate);
+					fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+					{
+						CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_RowidPromotionV1SchemaVersions));
+						co_await Database.f_Open();
+						co_await Database.f_ApplySchema();
+						co_await Database.f_ExecuteRaw(CStr("INSERT INTO rowid_promotion (id, value) VALUES (42, 'answer')"));
+						co_await Database.f_ExecuteRaw(CStr::CFormat("CREATE UNIQUE INDEX rowid_promotion_value ON rowid_promotion (value) WHERE {}") << c_Predicates[iPredicate]);
+					}
+
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_RowidPromotionSchemaVersions));
+					co_await Database.f_Open();
+					auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+					DMibExpect(bool(ApplyResult), ==, !bRowid);
+					if (!ApplyResult)
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("unique index 'rowid_promotion_value' may read the rowid of table 'rowid_promotion' as 'rowid'"), >=, aint(0));
+
+					CSqlRawResult Rows = co_await Database.f_QueryRaw(CStr("SELECT rowid, id FROM rowid_promotion"));
+					DMibAssert(Rows.m_Rows.f_GetLen(), ==, umint(1));
+					DMibExpect(Rows.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(bRowid ? 1 : 42));
+
+					auto DuplicateResult = co_await Database.f_ExecuteRaw(CStr("INSERT INTO rowid_promotion (id, value) VALUES (2, 'answer')")).f_Wrap();
+					DMibExpect(bool(DuplicateResult), ==, false);
+				}
+
+				co_return {};
+			};
+
+			DMibTestCategory("Adoption refuses to change the rowids of an INTEGER PRIMARY KEY DESC that a view reads") -> TCFuture<void>
+			{
+				// A column constraint PRIMARY KEY DESC doesn't alias the rowid, but a table constraint PRIMARY KEY (id DESC) does.
+				static constexpr ch8 const *c_Definitions[] = {"id INTEGER PRIMARY KEY DESC, value TEXT NOT NULL", "id INTEGER, value TEXT NOT NULL, PRIMARY KEY (id DESC)"};
+				for (umint iDefinition = 0; iDefinition < 2; ++iDefinition)
+				{
+					bool bRowidAlias = iDefinition != 0;
+					DMibTestPath(bRowidAlias ? "table constraint" : "column constraint");
+
+					CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / (CStr::CFormat("TestSQLiteAdoptDescendingKeyView{}.sqlite") << iDefinition);
+					fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_IntegerKeySchemaVersions));
+					co_await Database.f_Open();
+					co_await Database.f_ExecuteRaw(CStr::CFormat("CREATE TABLE integer_keys ({})") << c_Definitions[iDefinition]);
+					co_await Database.f_ExecuteRaw(CStr("INSERT INTO integer_keys (id, value) VALUES (42, 'answer')"));
+					co_await Database.f_ExecuteRaw(CStr("CREATE VIEW integer_keys_view AS SELECT rowid AS row_id, id FROM integer_keys"));
+
+					auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+					DMibExpect(bool(ApplyResult), ==, bRowidAlias);
+					if (!ApplyResult)
+					{
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("view 'integer_keys_view'"), >=, aint(0));
+						DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("the rowids of its rows"), >=, aint(0));
+					}
+
+					CSqlRawResult Rows = co_await Database.f_QueryRaw(CStr("SELECT row_id, id FROM integer_keys_view"));
+					DMibAssert(Rows.m_Rows.f_GetLen(), ==, umint(1));
+					DMibExpect(Rows.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(bRowidAlias ? 42 : 1));
+					DMibExpect(Rows.m_Rows[0].m_Values[1].f_GetAsType<int64>(), ==, int64(42));
+				}
+
+				co_return {};
+			};
+
 			DMibTestCategory("Rebuild replacing every column of a WITHOUT ROWID table") -> TCFuture<void>
 			{
 				for (umint nRows = 0; nRows < 2; ++nRows)
@@ -2437,26 +5136,39 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 
 			DMibTestCategory("Adoption refuses to drop AUTOINCREMENT") -> TCFuture<void>
 			{
-				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteAdoptAutoIncrement.sqlite";
-				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+				static constexpr ch8 const *c_CreateSql[] =
+					{
+						"CREATE TABLE integer_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL)"
+						, "CREATE TABLE integer_keys (id INTEGER, value TEXT NOT NULL, PRIMARY KEY (id AUTOINCREMENT))"
+					}
+				;
 
+				for (umint iCreate = 0; iCreate < fg_ArraySize(c_CreateSql); ++iCreate)
 				{
+					DMibTestPath(CStr(c_CreateSql[iCreate]));
+
+					// Windows cannot delete the database while a client from an earlier iteration still has it open.
+					CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / CStr("TestSQLiteAdoptAutoIncrement{}.sqlite"_f << iCreate);
+					fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+					{
+						CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_IntegerKeySchemaVersions));
+						co_await Database.f_Open();
+						co_await Database.f_ExecuteRaw(CStr(c_CreateSql[iCreate]));
+						co_await Database.f_ExecuteRaw(CStr("INSERT INTO integer_keys (id, value) VALUES (1, 'seed'), (2, 'deleted')"));
+						co_await Database.f_ExecuteRaw(CStr("DELETE FROM integer_keys WHERE id = 2"));
+					}
+
 					CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_IntegerKeySchemaVersions));
 					co_await Database.f_Open();
-					co_await Database.f_ExecuteRaw(CStr("CREATE TABLE integer_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL)"));
-					co_await Database.f_ExecuteRaw(CStr("INSERT INTO integer_keys (id, value) VALUES (1, 'seed'), (2, 'deleted')"));
-					co_await Database.f_ExecuteRaw(CStr("DELETE FROM integer_keys WHERE id = 2"));
+					auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
+					DMibAssert(bool(ApplyResult), ==, false);
+					DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("AUTOINCREMENT") >= aint(0), ==, true);
+
+					CSqlRawResult Sequence = co_await Database.f_QueryRaw(CStr("SELECT seq FROM sqlite_sequence WHERE name = 'integer_keys'"));
+					DMibAssert(Sequence.m_Rows.f_GetLen(), ==, umint(1));
+					DMibExpect(Sequence.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(2));
 				}
-
-				CSqlDatabaseClient Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_IntegerKeySchemaVersions));
-				co_await Database.f_Open();
-				auto ApplyResult = co_await Database.f_ApplySchema().f_Wrap();
-				DMibAssert(bool(ApplyResult), ==, false);
-				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("AUTOINCREMENT") >= aint(0), ==, true);
-
-				CSqlRawResult Sequence = co_await Database.f_QueryRaw(CStr("SELECT seq FROM sqlite_sequence WHERE name = 'integer_keys'"));
-				DMibAssert(Sequence.m_Rows.f_GetLen(), ==, umint(1));
-				DMibExpect(Sequence.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(2));
 
 				co_return {};
 			};
@@ -2718,6 +5430,95 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 			co_return {};
 		};
 
+		DMibTestSuite("SQLite migration replacing a dropped table keeps only the foreign keys that the schema declares to it") -> TCFuture<void>
+		{
+			DMibTestCategory("A declared key follows the table that takes the name") -> TCFuture<void>
+			{
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteReplacedParentDeclaredKey.sqlite";
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_FkVersion1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_FkParentReplacedSchemaVersions));
+				co_await Version2Database.f_Open();
+				co_await Version2Database.f_ApplySchema();
+
+				co_await Version2Database.f_ExecuteRaw(NStr::CStr("INSERT INTO fk_parent (id, name) VALUES (1, 'parent')"));
+				co_await Version2Database.f_ExecuteRaw(NStr::CStr("INSERT INTO fk_child (id, parent_id) VALUES (1, 1)"));
+				auto OrphanResult = co_await Version2Database.f_ExecuteRaw(NStr::CStr("INSERT INTO fk_child (id, parent_id) VALUES (2, 2)")).f_Wrap();
+				DMibExpect(bool(OrphanResult), ==, false);
+
+				co_return {};
+			};
+
+			DMibTestCategory("A key of an undeclared table that leaves out the parent columns is refused") -> TCFuture<void>
+			{
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteReplacedParentUndeclaredKey.sqlite";
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_FkVersion1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(NStr::CStr("CREATE TABLE fk_raw_child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES fk_parent)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_FkParentReplacedSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibAssert(bool(ApplyResult), ==, false);
+				DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("SQLite table 'fk_raw_child' has a foreign key that references table 'fk_parent'"), >=, aint(0));
+
+				CSqlRawResult Versions = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT count(*) AS value FROM schema_migrations WHERE id = 'fk_0002'"));
+				DMibExpect(Versions.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(0));
+
+				co_return {};
+			};
+
+			DMibTestCategory("A key that follows the table that took the name to another name is refused") -> TCFuture<void>
+			{
+				CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteReplacedParentRetargetedKey.sqlite";
+				fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+				{
+					CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_RetargetV1SchemaVersions));
+					co_await Version1Database.f_Open();
+					co_await Version1Database.f_ApplySchema();
+					co_await Version1Database.f_ExecuteRaw(NStr::CStr("CREATE TABLE retarget_child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES retarget_parent (id))"));
+					co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO retarget_parent (id) VALUES (1)"));
+					co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO retarget_replacement (id) VALUES (1)"));
+					co_await Version1Database.f_ExecuteRaw(NStr::CStr("INSERT INTO retarget_child (id, parent_id) VALUES (1, 1)"));
+				}
+
+				CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_RetargetSchemaVersions));
+				co_await Version2Database.f_Open();
+				auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+				DMibAssert(bool(ApplyResult), ==, false);
+				DMibExpect
+					(
+						ApplyResult.f_GetExceptionStr().f_Find
+						(
+							"SQLite table 'retarget_child' has a foreign key that references table 'retarget_successor', which took the place of table 'retarget_parent'"
+						)
+						, >=
+						, aint(0)
+					)
+				;
+
+				CSqlRawResult Parents = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT \"table\" AS value FROM pragma_foreign_key_list('retarget_child')"));
+				DMibAssert(Parents.m_Rows.f_GetLen(), ==, umint(1));
+				DMibExpect(Parents.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("retarget_parent"));
+
+				co_return {};
+			};
+
+			co_return {};
+		};
+
 		DMibTestSuite("SQLite failed first schema application leaves no migration history") -> TCFuture<void>
 		{
 			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteFailedFirstApplication.sqlite";
@@ -2758,6 +5559,104 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 
 			CSqlRawResult Values = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT count(*) AS value FROM replaced_view_labels"));
 			DMibExpect(Values.m_Rows[0].m_Values[0].f_GetAsType<int64>(), ==, int64(1));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration rejects replacing a dropped table with a column spelled in another case that a view selects with *") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteReplacedTableSpelling.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			{
+				CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_SpellingV1SchemaVersions));
+				co_await Version1Database.f_Open();
+				co_await Version1Database.f_ApplySchema();
+				co_await Version1Database.f_ExecuteRaw(NStr::CStr("CREATE VIEW spelling_rows AS SELECT * FROM spelling_source"));
+			}
+
+			CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_SpellingSchemaVersions));
+			co_await Version2Database.f_Open();
+			auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+			DMibAssert(bool(ApplyResult), ==, false);
+			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("SQLite view 'spelling_rows' uses table 'spelling_source'"), >=, aint(0));
+
+			CSqlRawResult Columns = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT name AS value FROM pragma_table_info('spelling_source') WHERE cid = 1"));
+			DMibAssert(Columns.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(Columns.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("Title"));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite migration rejects replacing a dropped table with another column list that a trigger uses") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteReplacedTableTrigger.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			{
+				CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_SwapSourceV1SchemaVersions));
+				co_await Version1Database.f_Open();
+				co_await Version1Database.f_ApplySchema();
+				co_await Version1Database.f_ExecuteRaw(NStr::CStr("CREATE TABLE swap_audit (id INTEGER PRIMARY KEY)"));
+				co_await Version1Database.f_ExecuteRaw
+					(
+						NStr::CStr("CREATE TRIGGER swap_audit_insert AFTER INSERT ON swap_audit BEGIN INSERT INTO swap_source VALUES (NEW.id, 'first', 'second'); END")
+					)
+				;
+			}
+
+			CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DatabasePath)(&gc_SwapSourceSchemaVersions));
+			co_await Version2Database.f_Open();
+			auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+			DMibAssert(bool(ApplyResult), ==, false);
+			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("swap_audit_insert"), >=, aint(0));
+
+			co_await Version2Database.f_ExecuteRaw(NStr::CStr("INSERT INTO swap_audit (id) VALUES (1)"));
+			CSqlRawResult Values = co_await Version2Database.f_QueryRaw(NStr::CStr("SELECT first AS value FROM swap_source WHERE id = 1"));
+			DMibAssert(Values.m_Rows.f_GetLen(), ==, umint(1));
+			DMibExpect(Values.m_Rows[0].m_Values[0].f_GetAsType<CStr>(), ==, CStr("first"));
+
+			co_return {};
+		};
+
+		DMibTestSuite("SQLite rebuild refuses a virtual table that names the table") -> TCFuture<void>
+		{
+			CStr DatabasePath = NFile::CFile::fs_GetProgramDirectory() / "TestSQLiteRebuildVirtualTable.sqlite";
+			fg_DeleteSqliteDatabaseFiles(DatabasePath);
+
+			{
+				CSqlDatabaseClient Version1Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_RebuildVersion1SchemaVersions));
+				co_await Version1Database.f_Open();
+				co_await Version1Database.f_ApplySchema();
+			}
+
+			// The build has no virtual table module that reads another table, and SQLite loads the schema entry of a virtual table without its module, so the
+			// entry is written directly.
+			{
+				sqlite3 *pDatabase = nullptr;
+				int OpenResult = sqlite3_open_v2(DatabasePath.f_GetStr(), &pDatabase, SQLITE_OPEN_READWRITE, nullptr);
+				auto Close = g_OnScopeExit / [&]
+					{
+						sqlite3_close_v2(pDatabase);
+					}
+				;
+				DMibAssert(OpenResult, ==, SQLITE_OK);
+
+				// The connections of the first client close after it is destroyed and can still hold a lock.
+				sqlite3_busy_timeout(pDatabase, NPrivate::gc_SqliteBusyTimeoutMilliseconds);
+
+				ch8 const *pSql
+					= "PRAGMA writable_schema=ON; INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES ('table', 'rebuild_test_search', "
+						"'rebuild_test_search', 0, 'CREATE VIRTUAL TABLE rebuild_test_search USING fts5(token, content=''rebuild_test'')'); PRAGMA writable_schema=OFF;"
+				;
+				DMibAssert(sqlite3_exec(pDatabase, pSql, nullptr, nullptr, nullptr), ==, SQLITE_OK);
+			}
+
+			CSqlDatabaseClient Version2Database(fg_CreateSqliteBackendFactory(DatabasePath)(&NDatabaseBackend::gc_RebuildSchemaVersions));
+			co_await Version2Database.f_Open();
+			auto ApplyResult = co_await Version2Database.f_ApplySchema().f_Wrap();
+			DMibAssert(bool(ApplyResult), ==, false);
+			DMibExpect(ApplyResult.f_GetExceptionStr().f_Find("virtual table 'rebuild_test_search'"), >=, aint(0));
 
 			co_return {};
 		};

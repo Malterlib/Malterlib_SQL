@@ -92,6 +92,9 @@ namespace NMib::NSQL::NPrivate
 		}
 	}
 
+	// Typed reads wait for a reader and leave the writer to writes. An open stream holds its connection until it is drained or destroyed, so a caller that awaits
+	// another read while it holds streams open needs more read connections than open streams. Falling back to an idle writer would raise that bound by one only,
+	// and an in-memory database has one connection.
 	NConcurrency::TCFuture<CSQLiteDatabaseCheckout> CSQLiteDatabaseBackendActor::fp_CheckoutReadDatabase()
 	{
 		if (mp_bSingleConnection)
@@ -389,6 +392,7 @@ namespace NMib::NSQL::NPrivate
 		auto Path = mp_Settings.m_Path;
 		auto bSingleConnection = mp_bSingleConnection;
 		umint nReadConnections = mp_Settings.m_nReadConnections;
+		bool bSynchronousNormal = mp_Settings.m_bSynchronousNormal;
 
 		++mp_nOpening;
 		auto OpeningCleanup = g_OnScopeExit / [this]
@@ -409,7 +413,7 @@ namespace NMib::NSQL::NPrivate
 		auto BlockingActorCheckout = NConcurrency::fg_BlockingActor();
 		NConcurrency::TCAsyncResult<CDatabases> ReadDatabases = co_await
 			(
-				NConcurrency::g_Dispatch(BlockingActorCheckout) / [pWriteDatabase, Path, bSingleConnection, nReadConnections] -> NConcurrency::TCFuture<CDatabases>
+				NConcurrency::g_Dispatch(BlockingActorCheckout) / [pWriteDatabase, Path, bSingleConnection, nReadConnections, bSynchronousNormal] -> NConcurrency::TCFuture<CDatabases>
 				{
 					auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 
@@ -427,8 +431,9 @@ namespace NMib::NSQL::NPrivate
 					if (!bSingleConnection)
 					{
 						co_await pWriteDatabase->f_Execute("PRAGMA journal_mode=WAL");
-						co_await pWriteDatabase->f_Execute("PRAGMA synchronous=NORMAL");
-						pWriteDatabase->m_bSynchronousNormal = true;
+						// In WAL mode NORMAL syncs only at checkpoints, so a commit it reported can be lost on power loss. FULL syncs every commit.
+						co_await pWriteDatabase->f_Execute(NStr::CStr(bSynchronousNormal ? "PRAGMA synchronous=NORMAL" : "PRAGMA synchronous=FULL"));
+						pWriteDatabase->m_bSynchronousNormal = bSynchronousNormal;
 						co_await pWriteDatabase->f_RecordJournalMode();
 
 						// SQLite can retain the old journal mode when the VFS lacks WAL support. In rollback journal mode a reader can block a write commit with SQLITE_BUSY.
@@ -614,9 +619,10 @@ namespace NMib::NSQL::NPrivate
 						co_return {};
 					}
 
-					if (!CurrentSchemaVersionID.f_IsEmpty())
+					bool bUpgrade = !CurrentSchemaVersionID.f_IsEmpty();
+					if (bUpgrade)
 					{
-						NContainer::TCVector<NStr::CStr> DroppedTables;
+						NContainer::TCVector<CSqliteDroppedTable> DroppedTables;
 						for (umint iSchemaVersion = iCurrentSchemaVersion + 1; iSchemaVersion < SchemaVersions.f_GetLen(); ++iSchemaVersion)
 						{
 							auto const &PreviousSchema = SchemaVersions[iSchemaVersion - 1];
@@ -628,37 +634,39 @@ namespace NMib::NSQL::NPrivate
 							// The additive pass must compare against the state after all operations, including renames and rebuilds.
 							if (iMigration != umint(-1))
 							{
-								co_await fg_SqliteApplyMigrationOperations(*pWriteDatabase, SchemaMigrations[iMigration], NextSchema, PlannedPreviousSchema, PlannedSchemaStorage);
-
-								for (auto const &Operation : SchemaMigrations[iMigration].m_Operations)
-								{
-									if (Operation.m_Type == ESqlSchemaMigrationOperationType::mc_DropTable)
-										DroppedTables.f_InsertLast(*Operation.m_pTableName);
-								}
+								co_await fg_SqliteApplyMigrationOperations
+									(
+										*pWriteDatabase
+										, SchemaMigrations[iMigration]
+										, NextSchema
+										, PlannedPreviousSchema
+										, PlannedSchemaStorage
+										, DroppedTables
+									)
+								;
 							}
 
 							co_await fg_SqliteSyncAdditiveSchema(*pWriteDatabase, NextSchema, &PlannedPreviousSchema);
 							co_await pWriteDatabase->f_MarkSchemaVersionApplied(NextSchema);
 						}
 
-						// Re-enabling foreign keys does not validate existing rows. Check them before committing the schema changes and their version records.
-						co_await fg_SqliteCheckNoReferencesToDroppedTables(*pWriteDatabase, DroppedTables);
-						if (co_await pWriteDatabase->f_HasRows("PRAGMA foreign_key_check", {}))
-							co_return DMibErrorDatabaseInstance("Schema migration left foreign key constraint violations");
+						co_await fg_SqliteCheckNoReferencesToDroppedTables(*pWriteDatabase, DroppedTables, Schema);
+					}
+					else
+					{
+						// Tables can already contain data even when there is no recorded schema version.
+						co_await fg_SqliteSyncAdditiveSchema(*pWriteDatabase, Schema, nullptr);
 
-						TransactionState = ESchemaTransactionState::mc_Commit;
-
-						co_return {};
+						for (auto const &SchemaVersion : SchemaVersions)
+							co_await pWriteDatabase->f_MarkSchemaVersionApplied(SchemaVersion);
 					}
 
-					// Tables can already contain data even when there is no recorded schema version.
-					co_await fg_SqliteSyncAdditiveSchema(*pWriteDatabase, Schema, nullptr);
+					// Adoption rebuilds tables as upgrades do, and a rebuild can leave out an index that a view or trigger names.
+					co_await fg_SqliteCheckIndexedByReferencesExist(*pWriteDatabase);
 
-					for (auto const &SchemaVersion : SchemaVersions)
-						co_await pWriteDatabase->f_MarkSchemaVersionApplied(SchemaVersion);
-
+					// Re-enabling foreign keys does not validate existing rows. Check them before committing the schema changes and their version records.
 					if (co_await pWriteDatabase->f_HasRows("PRAGMA foreign_key_check", {}))
-						co_return DMibErrorDatabaseInstance("Schema setup left foreign key constraint violations");
+						co_return DMibErrorDatabaseInstance(bUpgrade ? "Schema migration left foreign key constraint violations" : "Schema setup left foreign key constraint violations");
 
 					TransactionState = ESchemaTransactionState::mc_Commit;
 
@@ -756,6 +764,8 @@ namespace NMib::NSQL::NPrivate
 		co_return nTotalAffected;
 	}
 
+	// The typed read of the generated ID happens after the insert commits. A declared int16 or int32 AUTOINCREMENT key has an upper bound CHECK, and adoption
+	// rebuilds a table from its declaration, so a generated key that the field can't hold fails the insert before the commit.
 	NConcurrency::TCFuture<CSqlValue> CSQLiteDatabaseBackendActor::f_InsertReturning(CSqlInsertOperation _Operation)
 	{
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;

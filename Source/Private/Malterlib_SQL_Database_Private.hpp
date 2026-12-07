@@ -378,7 +378,7 @@ namespace NMib::NSQL::NPrivate
 			return tf_iValue == sizeof...(tfp_CValues);
 		else
 		{
-			constexpr auto const &c_Column = std::get<tf_iColumn>(tf_PreparedInsert.m_Table.m_Columns.m_Columns);
+			constexpr auto const &c_Column = fg_Get<tf_iColumn>(tf_PreparedInsert.m_Table.m_Columns.m_Columns);
 			if constexpr (fg_SqlPreparedInsertColumnIsImplicitlySelected(c_Column))
 			{
 				if constexpr (tf_iValue == sizeof...(tfp_CValues))
@@ -476,7 +476,7 @@ namespace NMib::NSQL::NPrivate
 			return false;
 		else
 		{
-			return []<umint ...tfp_iValues>(std::index_sequence<tfp_iValues...> _ValueIndices)
+			return []<umint ...tfp_iValues>(NMeta::TCIndices<tfp_iValues...> _ValueIndices)
 				{
 					return
 						(
@@ -491,7 +491,7 @@ namespace NMib::NSQL::NPrivate
 						)
 					;
 				}
-				(std::make_index_sequence<sizeof...(tfp_CValues)>())
+				(NMeta::TCConsecutiveIndices<sizeof...(tfp_CValues)>())
 			;
 		}
 	}
@@ -509,11 +509,11 @@ namespace NMib::NSQL::NPrivate
 	template <typename tf_CTable>
 	consteval bool fg_SqlTableMembersAllNullable()
 	{
-		return []<umint ...tfp_iColumns>(std::index_sequence<tfp_iColumns...> _ColumnIndices)
+		return []<umint ...tfp_iColumns>(NMeta::TCIndices<tfp_iColumns...> _ColumnIndices)
 			{
 				return (NStorage::cIsOptional<typename NStorage::TCTuple_Get<tfp_iColumns, typename tf_CTable::CColumns::CColumns>::CMember> && ...);
 			}
-			(std::make_index_sequence<tf_CTable::mc_nColumns>{})
+			(NMeta::TCConsecutiveIndices<tf_CTable::mc_nColumns>())
 		;
 	}
 
@@ -525,7 +525,7 @@ namespace NMib::NSQL::NPrivate
 			return tf_iValue == sizeof...(tfp_CValues);
 		else
 		{
-			constexpr auto const &c_Column = std::get<tf_iColumn>(tf_Table.m_Columns.m_Columns);
+			constexpr auto const &c_Column = fg_Get<tf_iColumn>(tf_Table.m_Columns.m_Columns);
 			if constexpr (!fg_SqlPreparedInsertColumnIsImplicitlySelected(c_Column))
 				return fg_SqlTableImplicitInsertValuesMatchFrom<tf_Table, tf_iColumn + 1, tf_iValue, tfp_CValues...>();
 			else if constexpr (tf_iValue == sizeof...(tfp_CValues))
@@ -1358,7 +1358,7 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <typename tf_CJoinedRow, typename tf_CTables, umint ...tfp_iTables>
-	void fg_SqlApplyJoinedRowColumns(CSqlPreparedSelectStatementDescription &_Description, tf_CTables const &_Tables, std::index_sequence<tfp_iTables...> _TableIndices)
+	void fg_SqlApplyJoinedRowColumns(CSqlPreparedSelectStatementDescription &_Description, tf_CTables const &_Tables, NMeta::TCIndices<tfp_iTables...> _TableIndices)
 	{
 		_Description.m_SelectColumns.f_Clear();
 		_Description.m_QualifiedSelectColumns.f_Clear();
@@ -1371,11 +1371,11 @@ namespace NMib::NSQL::NPrivate
 	template <typename tf_CJoinedRow, typename ...tfp_CTables>
 	void fg_SqlApplyJoinedRowColumns(CSqlPreparedSelectStatementDescription &_Description, NStorage::TCTuple<tfp_CTables const & ...> const &_Tables)
 	{
-		fg_SqlApplyJoinedRowColumns<tf_CJoinedRow>(_Description, _Tables, std::index_sequence_for<tfp_CTables...>{});
+		fg_SqlApplyJoinedRowColumns<tf_CJoinedRow>(_Description, _Tables, NMeta::TCConsecutiveIndices<sizeof...(tfp_CTables)>());
 	}
 
 	template <typename tf_CProjectionRow, typename tf_CTable, auto ...tfp_pMembers, umint ...tfp_iMembers>
-	void fg_SqlApplyProjectionColumns(CSqlPreparedSelectStatementDescription &_Description, tf_CTable const &_Table, std::index_sequence<tfp_iMembers...> _MemberIndices)
+	void fg_SqlApplyProjectionColumns(CSqlPreparedSelectStatementDescription &_Description, tf_CTable const &_Table, NMeta::TCIndices<tfp_iMembers...> _MemberIndices)
 	{
 		_Description.m_SelectColumns.f_Clear();
 		_Description.m_QualifiedSelectColumns.f_Clear();
@@ -1391,7 +1391,7 @@ namespace NMib::NSQL::NPrivate
 			CSqlPreparedSelectStatementDescription &_Description
 			, tf_CTable const &_Table
 			, TCSqlSelectedExpressions<tfp_CExpressions...> const &_Expressions
-			, std::index_sequence<tfp_iExpressions...> _ExpressionIndices
+			, NMeta::TCIndices<tfp_iExpressions...> _ExpressionIndices
 		)
 		-> void
 	{
@@ -1708,7 +1708,7 @@ namespace NMib::NSQL::NPrivate
 		Hash = fg_SqlHashMixValue(Hash, uint64(ESqlQueryTag::mc_ProjectedSelect));
 		Hash = fg_SqlHashMixValue(Hash, tf_PreparedSelect.m_QueryID.m_Value);
 		((Hash = fg_SqlHashMixValue(Hash, fg_SqlColumnHashForMember(tf_PreparedSelect.m_Table, tfp_pMembers))), ...);
-		[&]<umint ...tfp_iMember>(std::index_sequence<tfp_iMember...> _MemberIndices)
+		[&]<umint ...tfp_iMember>(NMeta::TCIndices<tfp_iMember...> _MemberIndices)
 		{
 			(
 				(
@@ -1718,7 +1718,7 @@ namespace NMib::NSQL::NPrivate
 				, ...
 			);
 		}
-		(std::make_index_sequence<sizeof...(tfp_pMembers)>());
+		(NMeta::TCConsecutiveIndices<sizeof...(tfp_pMembers)>());
 
 		return {Hash};
 	}
@@ -1738,7 +1738,7 @@ namespace NMib::NSQL::NPrivate
 
 			CSqlPreparedSelectStatementDescription Description = t_PreparedSelect.f_Describe();
 			Description.m_QueryID = m_QueryID;
-			fg_SqlApplyProjectionColumns<t_CProjectionRow, CTable, tp_pMembers...>(Description, t_PreparedSelect.m_Table, std::make_index_sequence<sizeof...(tp_pMembers)>());
+			fg_SqlApplyProjectionColumns<t_CProjectionRow, CTable, tp_pMembers...>(Description, t_PreparedSelect.m_Table, NMeta::TCConsecutiveIndices<sizeof...(tp_pMembers)>());
 
 			return Description;
 		}
@@ -1754,11 +1754,11 @@ namespace NMib::NSQL::NPrivate
 			return fg_Move(_Row);
 		else
 		{
-			return [&]<umint ...tfp_iMembers>(std::index_sequence<tfp_iMembers...> _MemberIndices)
+			return [&]<umint ...tfp_iMembers>(NMeta::TCIndices<tfp_iMembers...> _MemberIndices)
 				{
 					return tf_CResult{fg_Move(fg_Get<tfp_iMembers>(_Row))...};
 				}
-				(std::make_index_sequence<sizeof...(tfp_pMembers)>())
+				(NMeta::TCConsecutiveIndices<sizeof...(tfp_pMembers)>())
 			;
 		}
 	}
@@ -1792,7 +1792,7 @@ namespace NMib::NSQL::NPrivate
 	{
 		using CRow = typename TCSqlSelectedExpressions<tfp_CExpressions...>::CRow;
 
-		fg_SqlApplyAggregateExpressions<CRow, tf_CTable, tfp_CExpressions...>(_Description, _Table, _Selection, std::make_index_sequence<sizeof...(tfp_CExpressions)>());
+		fg_SqlApplyAggregateExpressions<CRow, tf_CTable, tfp_CExpressions...>(_Description, _Table, _Selection, NMeta::TCConsecutiveIndices<sizeof...(tfp_CExpressions)>());
 	}
 
 	template <typename tf_CTable, auto ...tfp_pMembers>
@@ -1800,7 +1800,7 @@ namespace NMib::NSQL::NPrivate
 	{
 		using CRow = typename TCSqlSelectedColumns<tfp_pMembers...>::CRow;
 
-		fg_SqlApplyProjectionColumns<CRow, tf_CTable, tfp_pMembers...>(_Description, _Table, std::make_index_sequence<sizeof...(tfp_pMembers)>());
+		fg_SqlApplyProjectionColumns<CRow, tf_CTable, tfp_pMembers...>(_Description, _Table, NMeta::TCConsecutiveIndices<sizeof...(tfp_pMembers)>());
 	}
 
 	template <typename tf_CTable, typename tf_CMember>
@@ -2026,7 +2026,7 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <typename ...tfp_CTerms, umint ...tfp_iTerms, typename ...tfp_CTables>
-	constexpr uint64 fg_SqlHashJoinTerms(uint64 _Hash, TCSqlJoinTerms<tfp_CTerms...> const &_Terms, std::index_sequence<tfp_iTerms...> _TermIndices, tfp_CTables const & ...p_Tables)
+	constexpr uint64 fg_SqlHashJoinTerms(uint64 _Hash, TCSqlJoinTerms<tfp_CTerms...> const &_Terms, NMeta::TCIndices<tfp_iTerms...> _TermIndices, tfp_CTables const & ...p_Tables)
 	{
 		((_Hash = fg_SqlHashMixValue(_Hash, uint64(tfp_CTerms::mc_JoinType)), _Hash = fg_SqlHashJoinOn<tfp_iTerms + 1>(_Hash, typename tfp_CTerms::CJoinOn{}, p_Tables...)), ...);
 
@@ -2086,7 +2086,7 @@ namespace NMib::NSQL::NPrivate
 		uint64 Hash = gc_SqlHashSeed;
 		Hash = fg_SqlHashMixValue(Hash, uint64(ESqlQueryTag::mc_JoinNSelect));
 		((Hash = fg_SqlHashTableColumns(fg_SqlHashMixValue(Hash, p_Tables.m_NameHash), p_Tables)), ...);
-		Hash = fg_SqlHashJoinTerms(Hash, _Terms, std::make_index_sequence<sizeof...(tfp_CTerms)>{}, p_Tables...);
+		Hash = fg_SqlHashJoinTerms(Hash, _Terms, NMeta::TCConsecutiveIndices<sizeof...(tfp_CTerms)>(), p_Tables...);
 
 		return {Hash};
 	}
@@ -2331,7 +2331,7 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <typename tf_CTerms, typename tf_CTables, typename tf_CJoinOns, umint ...tfp_iTerms>
-	void fg_SqlApplyJoinTerms(CSqlPreparedSelectStatementDescription &_Description, tf_CTables const &_Tables, tf_CJoinOns const &_JoinOns, std::index_sequence<tfp_iTerms...> _TermIndices);
+	void fg_SqlApplyJoinTerms(CSqlPreparedSelectStatementDescription &_Description, tf_CTables const &_Tables, tf_CJoinOns const &_JoinOns, NMeta::TCIndices<tfp_iTerms...> _TermIndices);
 
 	template <typename ...tfp_CTerms, typename tf_CTables, typename tf_CJoinOns, umint ...tfp_iTerms>
 	auto fg_SqlApplyJoinTerms
@@ -2340,7 +2340,7 @@ namespace NMib::NSQL::NPrivate
 			, tf_CTables const &_Tables
 			, tf_CJoinOns const &_JoinOns
 			, TCSqlJoinTerms<tfp_CTerms...> const &_Terms
-			, std::index_sequence<tfp_iTerms...> _TermIndices
+			, NMeta::TCIndices<tfp_iTerms...> _TermIndices
 		)
 		-> void
 	{
@@ -2350,7 +2350,7 @@ namespace NMib::NSQL::NPrivate
 	template <typename tf_CTerms, typename tf_CTables, typename tf_CJoinOns>
 	void fg_SqlApplyJoinTerms(CSqlPreparedSelectStatementDescription &_Description, tf_CTables const &_Tables, tf_CJoinOns const &_JoinOns)
 	{
-		fg_SqlApplyJoinTerms(_Description, _Tables, _JoinOns, tf_CTerms{}, std::make_index_sequence<NStorage::gc_Tuple_Len<tf_CJoinOns>>{});
+		fg_SqlApplyJoinTerms(_Description, _Tables, _JoinOns, tf_CTerms{}, NMeta::TCConsecutiveIndices<NStorage::gc_Tuple_Len<tf_CJoinOns>>());
 	}
 
 	template <ESqlJoinType tf_JoinType, typename ...tfp_CTables, typename ...tfp_CTerms, typename tf_CNextTable, typename tf_CJoinOn, umint ...tfp_iTables, umint ...tfp_iTerms>
@@ -2359,14 +2359,14 @@ namespace NMib::NSQL::NPrivate
 			TCSqlPreparedJoinNSelect<TCSqlJoinedTables<tfp_CTables...>, TCSqlJoinTerms<tfp_CTerms...>> const &_Select
 			, tf_CNextTable const &_NextTable
 			, tf_CJoinOn _JoinOn
-			, std::index_sequence<tfp_iTables...> _TableIndices
-			, std::index_sequence<tfp_iTerms...> _TermIndices
+			, NMeta::TCIndices<tfp_iTables...> _TableIndices
+			, NMeta::TCIndices<tfp_iTerms...> _TermIndices
 		)
 	{
 		using CNextTable = NTraits::TCRemoveReferenceAndQualifiers<tf_CNextTable>;
 		using CResult = TCSqlPreparedJoinNSelect<TCSqlJoinedTables<tfp_CTables..., CNextTable>, TCSqlJoinTerms<tfp_CTerms..., TCSqlJoinTerm<CNextTable, tf_CJoinOn, tf_JoinType>>>;
 
-		return CResult(std::get<tfp_iTables>(_Select.m_Tables)..., _NextTable, std::get<tfp_iTerms>(_Select.m_JoinOns)..., _JoinOn);
+		return CResult(fg_Get<tfp_iTables>(_Select.m_Tables)..., _NextTable, fg_Get<tfp_iTerms>(_Select.m_JoinOns)..., _JoinOn);
 	}
 
 	template <ESqlJoinType tf_JoinType, typename tf_CJoinSelect, typename tf_CNextTable, typename tf_CJoinOn>
@@ -2377,8 +2377,8 @@ namespace NMib::NSQL::NPrivate
 				_Select
 				, _NextTable
 				, _JoinOn
-				, std::make_index_sequence<NStorage::gc_Tuple_Len<decltype(_Select.m_Tables)>>{}
-				, std::make_index_sequence<NStorage::gc_Tuple_Len<decltype(_Select.m_JoinOns)>>{}
+				, NMeta::TCConsecutiveIndices<NStorage::gc_Tuple_Len<decltype(_Select.m_Tables)>>()
+				, NMeta::TCConsecutiveIndices<NStorage::gc_Tuple_Len<decltype(_Select.m_JoinOns)>>()
 			)
 		;
 	}
@@ -2935,7 +2935,7 @@ namespace NMib::NSQL::NPrivate
 	{
 		if constexpr (tf_iValue != sizeof...(tfp_CValues))
 		{
-			auto const &Column = std::get<tf_iColumn>(_Table.m_Columns.m_Columns);
+			auto const &Column = fg_Get<tf_iColumn>(_Table.m_Columns.m_Columns);
 			fg_SqlAppendPreparedInsertValueAt<tf_iValue>(_Operation, Column, fg_Forward<tfp_CValues>(p_Values)...);
 			fg_SqlAppendTableInsertColumns<tf_CTable, tf_iColumn + 1, tf_iValue + 1>(_Operation, _Table, fg_Forward<tfp_CValues>(p_Values)...);
 		}
@@ -2946,7 +2946,7 @@ namespace NMib::NSQL::NPrivate
 	{
 		if constexpr (tf_iColumn != NTraits::TCDecay<decltype(tf_Table)>::mc_nColumns)
 		{
-			constexpr auto const &c_Column = std::get<tf_iColumn>(tf_Table.m_Columns.m_Columns);
+			constexpr auto const &c_Column = fg_Get<tf_iColumn>(tf_Table.m_Columns.m_Columns);
 			if constexpr (fg_SqlPreparedInsertColumnIsImplicitlySelected(c_Column) && tf_iValue != sizeof...(tfp_CValues))
 			{
 				fg_SqlAppendPreparedInsertValueAt<tf_iValue>(_Operation, c_Column, fg_Forward<tfp_CValues>(p_Values)...);
@@ -2965,7 +2965,7 @@ namespace NMib::NSQL::NPrivate
 			static_assert(tf_iValue == sizeof...(tfp_CValues), "Prepared insert value count must match selected columns");
 		else
 		{
-			constexpr auto const &c_Column = std::get<tf_iColumn>(tf_PreparedInsert.m_Table.m_Columns.m_Columns);
+			constexpr auto const &c_Column = fg_Get<tf_iColumn>(tf_PreparedInsert.m_Table.m_Columns.m_Columns);
 			if constexpr (fg_SqlPreparedInsertColumnIsSelected<NTraits::TCRemoveReferenceAndQualifiers<decltype(c_Column)>>(c_Column))
 			{
 				fg_SqlAppendPreparedInsertValueAt<tf_iValue>(_Operation, c_Column, fg_Forward<tfp_CValues>(p_Values)...);
@@ -3183,6 +3183,7 @@ namespace NMib::NSQL::NPrivate
 
 		if (_Row.*tf_pIDMember == CID{})
 		{
+			// An insert consumes its row and the save returns the row with its generated ID, so the insert takes a copy and saved rows must be copyable.
 			_Row.*tf_pVersionMember = CVersion(1);
 			_Row.*tf_pIDMember = co_await fg_SqlInsertReturning<tf_pIDMember, gc_SqlSaveInsert<tf_Table>>
 				(

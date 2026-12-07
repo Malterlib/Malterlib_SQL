@@ -431,6 +431,41 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 			co_return {};
 		};
 
+		DMibTestCategory("Like pattern escapes wildcards with a backslash") -> NConcurrency::TCFuture<void>
+		{
+			NContainer::TCVector<NStr::CStr> Emails
+				{
+					"like-escape-a_b@example.com"
+					, "like-escape-axb@example.com"
+					, "like-escape-a\\xb@example.com"
+					, "like-escape-100%@example.com"
+					, "like-escape-1000@example.com"
+				}
+			;
+			for (auto const &Email : Emails)
+				co_await _Database.template f_Insert<gc_InsertPerson>(fg_TempCopy(Email));
+
+			auto Underscore = co_await _Database.template f_QueryVector<gc_SelectPersonByEmailLike>(NStr::CStr("like-escape-a\\_b@example.com"));
+			DMibExpect(Underscore.f_GetLen(), ==, umint(1));
+			if (Underscore.f_GetLen() == 1)
+				DMibExpect(Underscore[0].m_Email, ==, NStr::CStr("like-escape-a_b@example.com"));
+
+			auto Percent = co_await _Database.template f_QueryVector<gc_SelectPersonByEmailLike>(NStr::CStr("like-escape-100\\%@example.com"));
+			DMibExpect(Percent.f_GetLen(), ==, umint(1));
+			if (Percent.f_GetLen() == 1)
+				DMibExpect(Percent[0].m_Email, ==, NStr::CStr("like-escape-100%@example.com"));
+
+			auto Backslash = co_await _Database.template f_QueryVector<gc_SelectPersonByEmailLike>(NStr::CStr("like-escape-a\\\\%@example.com"));
+			DMibExpect(Backslash.f_GetLen(), ==, umint(1));
+			if (Backslash.f_GetLen() == 1)
+				DMibExpect(Backslash[0].m_Email, ==, NStr::CStr("like-escape-a\\xb@example.com"));
+
+			for (auto const &Email : Emails)
+				co_await _Database.template f_Delete<gc_DeletePersonByEmail>(fg_TempCopy(Email));
+
+			co_return {};
+		};
+
 		co_return {};
 	}
 }

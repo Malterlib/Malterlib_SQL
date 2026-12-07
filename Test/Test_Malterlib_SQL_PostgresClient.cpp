@@ -20,6 +20,71 @@ using namespace NMib::NStr;
 
 namespace
 {
+	// The integration scenario holds this advisory lock until its end, so a statement that waits for it gets no answer before then.
+	constexpr int64 gc_UnansweredLockKey = 7316005;
+
+	// Returns the result of a statement that waits for gc_UnansweredLockKey on a client with _SocketTimeout and no keepalive, which times out unless
+	// the lock is released first.
+	TCFuture<TCAsyncResult<CPostgresQueryResult>> fg_ExecuteUnansweredStatement(CPostgresConnectionSettings _Settings, fp64 _SocketTimeout)
+	{
+		_Settings.m_SocketTimeout = _SocketTimeout;
+		_Settings.m_KeepAliveInterval = 0.0;
+
+		TCActor<CPostgresClientActor> Client = fg_CreatePostgresClient();
+		auto CleanupClient = co_await fg_AsyncDestroy(Client);
+
+		co_await Client(&CPostgresClientActor::f_Connect, fg_Move(_Settings)).f_Timeout(gc_Timeout, "Timed out connecting PostgreSQL client that times out");
+
+		co_return co_await Client(&CPostgresClientActor::f_Execute, "select pg_advisory_lock({})"_f << gc_UnansweredLockKey)
+			.f_Timeout(gc_Timeout, "Timed out waiting for the PostgreSQL socket timeout")
+			.f_Wrap()
+		;
+	}
+
+	// Returns once a client with _SocketTimeout and no keepalive has timed out waiting for the server, so the time since the call is longer than
+	// _SocketTimeout.
+	TCFuture<void> fg_WaitForSocketTimeout(CPostgresConnectionSettings _Settings, fp64 _SocketTimeout)
+	{
+		auto Result = co_await fg_ExecuteUnansweredStatement(fg_Move(_Settings), _SocketTimeout);
+		if (Result)
+			co_return DMibErrorInstance("The PostgreSQL client did not time out");
+
+		auto ErrorData = fg_TryGetSqlErrorData(Result.f_GetException());
+		if (!ErrorData || ErrorData->m_RetryClass != ESqlErrorRetryClass::mc_RetryConnection)
+			co_return DMibErrorInstance("The PostgreSQL client failed without a socket timeout: {}"_f << Result.f_GetExceptionStr());
+
+		co_return {};
+	}
+
+	// Reads a row stream that stays paused in its consumer after the first row until a client with _MarkerSocketTimeout has timed out, and returns
+	// the number of rows.
+	TCFuture<umint> fg_ReadRowsPausedPastSocketTimeout(TCActor<CPostgresClientActor> _Client, CPostgresConnectionSettings _MarkerSettings, fp64 _MarkerSocketTimeout)
+	{
+		auto PausedRows = co_await _Client(&CPostgresClientActor::f_ExecuteRows, CStr("select generate_series(1, 3)::int8 as value"), TCVector<CPostgresValue>(), umint(1))
+			.f_Timeout(gc_Timeout, "Timed out creating paused PostgreSQL row stream")
+		;
+
+		umint nPausedRows = 0;
+		for (auto iBatch = co_await fg_Move(PausedRows).f_GetSimpleIterator(); iBatch; co_await ++iBatch)
+		{
+			nPausedRows += (*iBatch).f_GetLen();
+			if (nPausedRows == 1)
+				co_await fg_WaitForSocketTimeout(_MarkerSettings, _MarkerSocketTimeout);
+		}
+
+		co_return nPausedRows;
+	}
+
+	// Keeps a transaction idle until a client with _MarkerSocketTimeout has timed out, and commits it.
+	TCFuture<void> fg_KeepTransactionIdlePastSocketTimeout(TCActor<CPostgresClientActor> _Client, CPostgresConnectionSettings _MarkerSettings, fp64 _MarkerSocketTimeout)
+	{
+		co_await _Client(&CPostgresClientActor::f_Execute, CStr("begin")).f_Timeout(gc_Timeout, "Timed out beginning paused PostgreSQL transaction");
+		co_await fg_WaitForSocketTimeout(fg_Move(_MarkerSettings), _MarkerSocketTimeout);
+		co_await _Client(&CPostgresClientActor::f_Execute, CStr("commit")).f_Timeout(gc_Timeout, "Timed out committing paused PostgreSQL transaction");
+
+		co_return {};
+	}
+
 	using CPostgresTestReadStream = NStream::TCBinaryStreamMemoryPtr<NStream::CBinaryStreamBigEndian>;
 	using CPostgresTestWriteStream = NStream::TCBinaryStreamMemory<NStream::CBinaryStreamBigEndian, CIOByteVector>;
 	using CPostgresTestWriteRefStream = NStream::TCBinaryStreamMemoryRef<NStream::CBinaryStreamBigEndian, CIOByteVector>;
@@ -236,6 +301,45 @@ namespace
 					auto CleanupClient = co_await fg_AsyncDestroy(Client);
 
 					co_await Client(&CPostgresClientActor::f_Connect, fg_Move(_Settings)).f_Timeout(gc_Timeout, "Timed out connecting to PostgreSQL test server");
+
+					// The clients that check socket timeouts wait for statements that this lock keeps unanswered, so they time out while the other cases run,
+					// and the end of the scenario checks their results.
+					TCActor<CPostgresClientActor> UnansweredLockClient = fg_CreatePostgresClient();
+					auto CleanupUnansweredLockClient = co_await fg_AsyncDestroy(UnansweredLockClient);
+					co_await UnansweredLockClient(&CPostgresClientActor::f_Connect, ExtraClientSettings).f_Timeout
+						(
+							gc_Timeout
+							, "Timed out connecting the PostgreSQL client that holds the lock"
+						)
+					;
+					co_await UnansweredLockClient(&CPostgresClientActor::f_Execute, "select pg_advisory_lock({})"_f << gc_UnansweredLockKey)
+						.f_Timeout(gc_Timeout, "Timed out taking the lock that keeps statements unanswered")
+					;
+
+					auto TimeoutExecute = fg_ExecuteUnansweredStatement(ExtraClientSettings, 0.1);
+
+					// A client with twice the timeout that times out marks when a paused client has waited longer than its timeout and its socket, which checks
+					// every half timeout, has checked that.
+					constexpr fp64 c_PausedSocketTimeout = 0.25;
+					auto PausedSettings = ExtraClientSettings;
+					PausedSettings.m_SocketTimeout = c_PausedSocketTimeout;
+					PausedSettings.m_KeepAliveInterval = 0.05;
+
+					TCActor<CPostgresClientActor> PausedStreamClient = fg_CreatePostgresClient();
+					auto CleanupPausedStreamClient = co_await fg_AsyncDestroy(PausedStreamClient);
+					co_await PausedStreamClient(&CPostgresClientActor::f_Connect, PausedSettings).f_Timeout(gc_Timeout, "Timed out connecting paused stream PostgreSQL client");
+					auto PausedStreamRows = fg_ReadRowsPausedPastSocketTimeout(PausedStreamClient, ExtraClientSettings, c_PausedSocketTimeout + c_PausedSocketTimeout);
+
+					TCActor<CPostgresClientActor> IdleTransactionClient = fg_CreatePostgresClient();
+					auto CleanupIdleTransactionClient = co_await fg_AsyncDestroy(IdleTransactionClient);
+					co_await IdleTransactionClient(&CPostgresClientActor::f_Connect, fg_Move(PausedSettings)).f_Timeout
+						(
+							gc_Timeout
+							, "Timed out connecting idle transaction PostgreSQL client"
+						)
+					;
+					auto IdleTransaction = fg_KeepTransactionIdlePastSocketTimeout(IdleTransactionClient, ExtraClientSettings, c_PausedSocketTimeout + c_PausedSocketTimeout);
+
 					{
 						auto DuplicateConnectResult = co_await Client(&CPostgresClientActor::f_Connect, ExtraClientSettings)
 							.f_Timeout(gc_Timeout, "Timed out checking duplicate PostgreSQL connection rejection")
@@ -281,77 +385,6 @@ namespace
 						CleanupClosingClient.f_Clear();
 					}
 					{
-						TCActor<CPostgresClientActor> TimeoutClient = fg_CreatePostgresClient();
-						auto CleanupTimeoutClient = co_await fg_AsyncDestroy(TimeoutClient);
-						auto TimeoutSettings = ExtraClientSettings;
-						TimeoutSettings.m_SocketTimeout = 0.2;
-						TimeoutSettings.m_KeepAliveInterval = 0.0;
-
-						co_await TimeoutClient(&CPostgresClientActor::f_Connect, fg_Move(TimeoutSettings)).f_Timeout(gc_Timeout, "Timed out connecting timeout-check PostgreSQL client");
-						auto TimeoutExecuteResult = co_await TimeoutClient(&CPostgresClientActor::f_Execute, CStr("select pg_sleep(2)"))
-							.f_Timeout(gc_Timeout, "Timed out checking PostgreSQL socket timeout")
-							.f_Wrap()
-						;
-
-						DMibExpectException(TimeoutExecuteResult.f_Access(), DMibErrorSqlInstance("PostgreSQL socket closed", {}));
-
-						auto TimeoutErrorData = fg_TryGetSqlErrorData(TimeoutExecuteResult.f_GetException());
-						DMibExpect(bool(TimeoutErrorData), ==, true);
-						if (TimeoutErrorData)
-							DMibExpect(TimeoutErrorData->m_RetryClass, ==, ESqlErrorRetryClass::mc_RetryConnection);
-
-						co_await fg_Move(TimeoutClient).f_Destroy();
-						CleanupTimeoutClient.f_Clear();
-					}
-					{
-						DMibTestPath("connection waiting for its user outlives the socket timeout");
-
-						TCActor<CPostgresClientActor> PausedClient = fg_CreatePostgresClient();
-						auto CleanupPausedClient = co_await fg_AsyncDestroy(PausedClient);
-						auto PausedSettings = ExtraClientSettings;
-						PausedSettings.m_SocketTimeout = 1.0;
-						PausedSettings.m_KeepAliveInterval = 0.2;
-
-						co_await PausedClient(&CPostgresClientActor::f_Connect, fg_Move(PausedSettings)).f_Timeout(gc_Timeout, "Timed out connecting paused PostgreSQL client");
-
-						{
-							DMibTestPath("row stream paused in its consumer");
-
-							auto PausedRows = co_await PausedClient
-								(
-									&CPostgresClientActor::f_ExecuteRows
-									, CStr("select generate_series(1, 3)::int8 as value")
-									, TCVector<CPostgresValue>()
-									, umint(1)
-								)
-								.f_Timeout(gc_Timeout, "Timed out creating paused PostgreSQL row stream")
-							;
-
-							umint nPausedRows = 0;
-							for (auto iBatch = co_await fg_Move(PausedRows).f_GetSimpleIterator(); iBatch; co_await ++iBatch)
-							{
-								nPausedRows += (*iBatch).f_GetLen();
-								if (nPausedRows == 1)
-									co_await fg_Timeout(3.0);
-							}
-
-							DMibExpect(nPausedRows, ==, umint(3));
-						}
-
-						{
-							DMibTestPath("idle transaction");
-
-							co_await PausedClient(&CPostgresClientActor::f_Execute, CStr("begin")).f_Timeout(gc_Timeout, "Timed out beginning paused PostgreSQL transaction");
-							co_await fg_Timeout(3.0);
-							co_await PausedClient(&CPostgresClientActor::f_Execute, CStr("commit")).f_Timeout(gc_Timeout, "Timed out committing paused PostgreSQL transaction");
-						}
-
-						DMibExpectTrue(co_await PausedClient(&CPostgresClientActor::f_IsConnected).f_Timeout(gc_Timeout, "Timed out checking paused PostgreSQL connection state"));
-
-						co_await fg_Move(PausedClient).f_Destroy();
-						CleanupPausedClient.f_Clear();
-					}
-					{
 						DMibTestPath("released client ends its session");
 
 						TCWeakActor<CPostgresClientActor> WeakReleasedClient;
@@ -365,20 +398,21 @@ namespace
 								.f_Timeout(gc_Timeout, "Timed out reading the released PostgreSQL client's backend")
 							;
 							ReleasedPid = PidResult.m_Rows[0].m_Values[0].f_GetAsType<int64>();
-						}
 
-						bool bSessionEnded = false;
-						for (umint iAttempt = 0; iAttempt < 200 && !bSessionEnded; ++iAttempt)
-						{
-							auto Sessions = co_await Client(&CPostgresClientActor::f_Execute, "select count(*)::int8 as value from pg_stat_activity where pid = {}"_f << ReleasedPid)
-								.f_Timeout(gc_Timeout, "Timed out reading PostgreSQL sessions")
+							// Only the end of the session releases this lock, so taking it waits for the session to end.
+							co_await ReleasedClient(&CPostgresClientActor::f_Execute, "select pg_advisory_lock(7316003, {})"_f << ReleasedPid)
+								.f_Timeout(gc_Timeout, "Timed out locking in the released PostgreSQL client's session")
 							;
-							bSessionEnded = Sessions.m_Rows[0].m_Values[0].f_GetAsType<int64>() == 0;
-							if (!bSessionEnded)
-								co_await fg_Timeout(0.05);
 						}
 
-						DMibExpectTrue(bSessionEnded);
+						auto SessionLockResult = co_await Client(&CPostgresClientActor::f_Execute, "select pg_advisory_lock(7316003, {})"_f << ReleasedPid)
+							.f_Timeout(gc_Timeout, "Timed out waiting for the released PostgreSQL client's session to end")
+							.f_Wrap()
+						;
+						DMibExpect(SessionLockResult ? CStr() : SessionLockResult.f_GetExceptionStr(), ==, "");
+						co_await Client(&CPostgresClientActor::f_Execute, "select pg_advisory_unlock(7316003, {})"_f << ReleasedPid)
+							.f_Timeout(gc_Timeout, "Timed out unlocking the released PostgreSQL client's lock")
+						;
 						DMibExpectFalse(bool(WeakReleasedClient.f_Lock()));
 					}
 					for (ch8 const *pSetSql : {"set client_encoding = 'LATIN1'", "set standard_conforming_strings = off"})
@@ -436,6 +470,49 @@ namespace
 
 						co_await fg_Move(ReconnectClient).f_Destroy();
 						CleanupReconnectClient.f_Clear();
+					}
+					{
+						TCActor<CPostgresClientActor> KeepAliveClient = fg_CreatePostgresClient();
+						auto CleanupKeepAliveClient = co_await fg_AsyncDestroy(KeepAliveClient);
+						auto ShortKeepAliveSettings = ExtraClientSettings;
+						ShortKeepAliveSettings.m_KeepAliveInterval = 0.0005;
+
+						auto ShortKeepAliveResult = co_await KeepAliveClient(&CPostgresClientActor::f_Connect, fg_Move(ShortKeepAliveSettings))
+							.f_Timeout(gc_Timeout, "Timed out checking PostgreSQL keepalive interval")
+							.f_Wrap()
+						;
+
+						DMibExpectFalse(bool(ShortKeepAliveResult));
+						if (!ShortKeepAliveResult)
+							DMibExpectTrue(ShortKeepAliveResult.f_GetExceptionStr().f_Find("keepalive interval must be at least one millisecond") >= 0);
+
+						DMibExpectFalse(co_await KeepAliveClient(&CPostgresClientActor::f_IsConnected).f_Timeout(gc_Timeout, "Timed out checking PostgreSQL connection state"));
+
+						co_await fg_Move(KeepAliveClient).f_Destroy();
+						CleanupKeepAliveClient.f_Clear();
+					}
+					static constexpr fp64 c_ShortSocketTimeouts[] = {-1.0, 0.001};
+					for (fp64 SocketTimeout : c_ShortSocketTimeouts)
+					{
+						DMibTestPath(SocketTimeout < 0.0 ? "negative socket timeout" : "socket timeout under two milliseconds");
+						TCActor<CPostgresClientActor> SocketTimeoutClient = fg_CreatePostgresClient();
+						auto CleanupSocketTimeoutClient = co_await fg_AsyncDestroy(SocketTimeoutClient);
+						auto ShortSocketTimeoutSettings = ExtraClientSettings;
+						ShortSocketTimeoutSettings.m_SocketTimeout = SocketTimeout;
+
+						auto ShortSocketTimeoutResult = co_await SocketTimeoutClient(&CPostgresClientActor::f_Connect, fg_Move(ShortSocketTimeoutSettings))
+							.f_Timeout(gc_Timeout, "Timed out checking PostgreSQL socket timeout")
+							.f_Wrap()
+						;
+
+						DMibExpectFalse(bool(ShortSocketTimeoutResult));
+						if (!ShortSocketTimeoutResult)
+							DMibExpectTrue(ShortSocketTimeoutResult.f_GetExceptionStr().f_Find("socket timeout must be at least two milliseconds") >= 0);
+
+						DMibExpectFalse(co_await SocketTimeoutClient(&CPostgresClientActor::f_IsConnected).f_Timeout(gc_Timeout, "Timed out checking PostgreSQL connection state"));
+
+						co_await fg_Move(SocketTimeoutClient).f_Destroy();
+						CleanupSocketTimeoutClient.f_Clear();
 					}
 					{
 						TCActor<CPostgresClientActor> AuthFailureClient = fg_CreatePostgresClient();
@@ -700,14 +777,21 @@ namespace
 					{
 						DMibTestPath("Row stream dropped while another command holds the connection");
 
-						auto HoldingCommand = Client(&CPostgresClientActor::f_Execute, CStr("select pg_sleep(0.2)"));
+						// The holding command waits for a lock that another session holds until the stream has been abandoned.
+						TCActor<CPostgresClientActor> LockClient = fg_CreatePostgresClient();
+						auto CleanupLockClient = co_await fg_AsyncDestroy(LockClient);
+						co_await LockClient(&CPostgresClientActor::f_Connect, ExtraClientSettings).f_Timeout(gc_Timeout, "Timed out connecting the locking PostgreSQL client");
+						co_await LockClient(&CPostgresClientActor::f_Execute, CStr("select pg_advisory_lock(7316004)")).f_Timeout(gc_Timeout, "Timed out taking the holding lock");
+
+						auto HoldingCommand = Client(&CPostgresClientActor::f_Execute, CStr("select pg_advisory_xact_lock(7316004)"));
 						auto DroppedRows = co_await Client(&CPostgresClientActor::f_ExecuteRows, CStr("select 1::int8 as value"), TCVector<CPostgresValue>(), umint(1))
 							.f_Timeout(gc_Timeout, "Timed out creating the dropped PostgreSQL row stream")
 						;
 
-						// The stream waits behind the sleep and is abandoned before it can yield a batch.
+						// The stream waits behind the holding command and is abandoned before it can yield a batch.
 						fg_Move(DroppedRows).f_GetPipelinedIterator(1).f_DiscardResult();
 
+						co_await LockClient(&CPostgresClientActor::f_Execute, CStr("select pg_advisory_unlock(7316004)")).f_Timeout(gc_Timeout, "Timed out releasing the holding lock");
 						co_await fg_Move(HoldingCommand).f_Timeout(gc_Timeout, "Timed out on the command holding the connection");
 						auto AfterDropped = co_await Client(&CPostgresClientActor::f_Execute, CStr("select 7::int8 as value")).f_Timeout
 							(
@@ -1608,6 +1692,50 @@ namespace
 
 					co_await Client(&CPostgresClientActor::f_RollbackTransaction).f_Timeout(gc_Timeout, "Timed out rolling back read-only failure PostgreSQL transaction");
 
+					{
+						auto TimeoutExecuteResult = co_await fg_Move(TimeoutExecute);
+
+						DMibExpectException(TimeoutExecuteResult.f_Access(), DMibErrorSqlInstance("PostgreSQL socket closed", {}));
+
+						auto TimeoutErrorData = fg_TryGetSqlErrorData(TimeoutExecuteResult.f_GetException());
+						DMibExpect(bool(TimeoutErrorData), ==, true);
+						if (TimeoutErrorData)
+							DMibExpect(TimeoutErrorData->m_RetryClass, ==, ESqlErrorRetryClass::mc_RetryConnection);
+					}
+					{
+						DMibTestPath("connection waiting for its user outlives the socket timeout");
+
+						{
+							DMibTestPath("row stream paused in its consumer");
+
+							umint nPausedRows = co_await fg_Move(PausedStreamRows);
+							DMibExpect(nPausedRows, ==, umint(3));
+							DMibExpectTrue(co_await PausedStreamClient(&CPostgresClientActor::f_IsConnected).f_Timeout(gc_Timeout, "Timed out checking paused PostgreSQL connection state"));
+						}
+
+						{
+							DMibTestPath("idle transaction");
+
+							co_await fg_Move(IdleTransaction);
+							DMibExpectTrue
+								(
+									co_await IdleTransactionClient(&CPostgresClientActor::f_IsConnected).f_Timeout(gc_Timeout, "Timed out checking paused PostgreSQL connection state")
+								)
+							;
+						}
+					}
+
+					co_await fg_Move(PausedStreamClient).f_Destroy();
+					CleanupPausedStreamClient.f_Clear();
+					co_await fg_Move(IdleTransactionClient).f_Destroy();
+					CleanupIdleTransactionClient.f_Clear();
+
+					co_await UnansweredLockClient(&CPostgresClientActor::f_Execute, "select pg_advisory_unlock({})"_f << gc_UnansweredLockKey)
+						.f_Timeout(gc_Timeout, "Timed out releasing the lock that keeps statements unanswered")
+					;
+					co_await fg_Move(UnansweredLockClient).f_Destroy();
+					CleanupUnansweredLockClient.f_Clear();
+
 					co_await fg_Move(Client).f_Destroy();
 					CleanupClient.f_Clear();
 
@@ -2128,6 +2256,16 @@ void CPostgresClient_Tests::f_DoTests()
 				DMibExpect(fg_PostgresSASLprep(CStrSecure(Input), Output), ==, bControl ? EPostgresSASLprepResult::mc_Prohibited : EPostgresSASLprepResult::mc_Success);
 				if (!bControl)
 					DMibExpect(CStr(Output), ==, CStr(Input));
+			}
+
+			// The output may be the input string. A failure leaves it unprepared, so the caller uses the original password.
+			for (auto const &Case : c_Cases)
+			{
+				DMibTestPath("In place {}"_f << NEncoding::fg_Base64Encode(CStr(Case.m_pInput)));
+
+				CStrSecure Password(Case.m_pInput);
+				DMibExpect(fg_PostgresSASLprep(Password, Password), ==, Case.m_Result);
+				DMibExpect(CStr(Password), ==, CStr(Case.m_Result == EPostgresSASLprepResult::mc_Success ? Case.m_pOutput : Case.m_pInput));
 			}
 
 			// The client uses the prepared password to derive the proof. If SASLprep fails, the client uses the original password.

@@ -1438,6 +1438,7 @@ namespace NMib::NSQL
 	NContainer::TCVector<CSqlSchemaVersionDescription> TCSqlSchemaMigrations<tp_CMigrations...>::f_DescribeVersions() const
 	{
 		NContainer::TCVector<CSqlSchemaVersionDescription> Descriptions;
+		NStr::CStr const *pPreviousVersionID = nullptr;
 		f_ForEachMigration
 			(
 				[&](tp_CMigrations const & ...p_Migrations)
@@ -1445,7 +1446,13 @@ namespace NMib::NSQL
 					(
 						[&]
 						{
-							Descriptions.f_InsertLast(p_Migrations.f_DescribeVersion());
+							// Applied versions are matched by ID, so the checksum records the previous version to refuse a history whose versions were reordered.
+							CSqlSchemaVersionDescription Description = p_Migrations.f_DescribeVersion();
+							Description.m_Checksum += "previous:";
+							fg_SqlAppendChecksumStringPointer(Description.m_Checksum, pPreviousVersionID);
+							pPreviousVersionID = &p_Migrations.m_SchemaVersion.f_ID();
+
+							Descriptions.f_InsertLast(fg_Move(Description));
 						}
 						()
 						, ...
@@ -2408,6 +2415,13 @@ namespace NMib::NSQL
 	consteval auto fg_SqlSchemaVersions(tfp_CMigrations && ...p_Migrations)
 	{
 		static_assert(sizeof...(tfp_CMigrations) > 0, "SQL schema versions need at least one schema version");
+		// A new or unversioned database gets the latest schema directly, so the operations of the first version would never run.
+		static_assert
+			(
+				NMeta::TCTypeList_Get<0, NMeta::TCTypeList<NTraits::TCRemoveReferenceAndQualifiers<tfp_CMigrations>...>>::mc_nOperations == 0
+				, "The first SQL schema version has no previous version to migrate from, so it can't have migration operations"
+			)
+		;
 
 		return TCSqlSchemaVersions<TCSqlSchemaMigrations<NTraits::TCRemoveReferenceAndQualifiers<tfp_CMigrations>...>>(fg_SqlSchemaMigrations(fg_Forward<tfp_CMigrations>(p_Migrations)...));
 	}

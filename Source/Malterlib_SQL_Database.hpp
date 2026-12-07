@@ -130,6 +130,10 @@ namespace NMib::NSQL
 		return TCSqlParameterPredicate<tf_pMember, ESqlPredicateType::mc_GreaterEqualParameter>{};
 	}
 
+	// The pattern parameter uses % and _ as wildcards and a backslash as the escape character on both backends, so \% and \_ match the characters
+	// themselves and \\ a backslash. A pattern must not end with a single backslash: PostgreSQL refuses it and SQLite matches nothing.
+	// Case sensitivity follows the backend: SQLite ignores ASCII case and PostgreSQL compares case. SQLite can compare case in LIKE only through
+	// PRAGMA case_sensitive_like, which the SQLite handle refuses, and folding case on PostgreSQL would keep it from using an index for a prefix.
 	template <auto tf_pMember>
 	consteval auto fg_SqlParamLike()
 	{
@@ -1664,11 +1668,11 @@ namespace NMib::NSQL
 		{
 			for (auto &pRow : *iBatch)
 			{
-				[&]<umint ...tfp_iTables>(std::index_sequence<tfp_iTables...> _TableIndices)
+				[&]<umint ...tfp_iTables>(NMeta::TCIndices<tfp_iTables...> _TableIndices)
 				{
 					Rows.f_InsertLast(tf_CResult{fg_Move(fg_Get<tfp_iTables>(pRow->m_Data))...});
 				}
-				(std::make_index_sequence<NStorage::gc_Tuple_Len<tf_CRow>>{});
+				(NMeta::TCConsecutiveIndices<NStorage::gc_Tuple_Len<tf_CRow>>());
 			}
 		}
 
@@ -1951,6 +1955,8 @@ namespace NMib::NSQL
 		;
 	}
 
+	// Each batch is inserted as it arrives, so when the producer or a batch fails, the rows inserted before stay in the transaction, as with any operation
+	// that fails part way. A caller that goes on with the transaction after the error runs the insert in an f_WithTransaction scope, which rolls them back.
 	template <auto &tf_PreparedInsert>
 	auto CSqlTransaction::f_InsertMany(NConcurrency::TCAsyncGenerator<NContainer::TCVector<typename NTraits::TCDecay<decltype(tf_PreparedInsert)>::CRow>> _RowBatches)
 		-> NConcurrency::TCFuture<umint>

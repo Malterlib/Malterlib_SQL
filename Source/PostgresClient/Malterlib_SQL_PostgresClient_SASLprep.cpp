@@ -328,11 +328,10 @@ namespace NMib::NSQL
 {
 	// PostgreSQL computes the normalized output first, then applies the prohibited-character and bidirectional checks to the mapped input.
 	// Checking the normalized output as RFC 4013 specifies can produce a different verifier.
+	// o_Output is assigned only on success, after the input is read, so it may be the input string, and a failure leaves it as it was.
 	EPostgresSASLprepResult fg_PostgresSASLprep(NStr::CStrSecure const &_Input, NStr::CStrSecure &o_Output)
 	{
 		using namespace NPrivate::NPostgresSASLprep;
-
-		o_Output.f_Clear();
 
 		uint8 const *pInput = reinterpret_cast<uint8 const *>(_Input.f_GetStr());
 		umint InputLength = umint(_Input.f_GetLen());

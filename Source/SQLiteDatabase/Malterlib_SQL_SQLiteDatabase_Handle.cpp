@@ -961,7 +961,8 @@ namespace NMib::NSQL::NPrivate
 	/// SQLite can classify a statement that writes through nested SQL, such as PRAGMA optimize when it runs ANALYZE, as read-only, so raw
 	/// queries can route it to a query_only reader that rejects the write. Run such statements with f_ExecuteRaw, which always uses the writer.
 	/// SQLite also classifies ATTACH as read-only, and ATTACH creates a database file that is missing, so raw SQL in a read transaction attaches only
-	/// existing databases.
+	/// existing databases. SQLite classifies EXPLAIN by the statement it explains, so a read transaction refuses EXPLAIN of a write, which the database's
+	/// raw queries run instead.
 	bool CSQLiteDatabaseHandle::f_RawStatementIsReadOnly(CSqliteStatement const &_Statement) const
 	{
 		return sqlite3_stmt_readonly(_Statement.m_pStatement) != 0;

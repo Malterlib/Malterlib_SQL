@@ -144,9 +144,10 @@ namespace NMib::NSQL::NPrivate
 		if (Counters.m_nTransactionEndTags != _CountersBefore.m_nTransactionEndTags && !bEnded && !co_await _Client(&CPostgresClientActor::f_IsTransactionFailed))
 		{
 			bChained = true;
+			// SHOW takes no snapshot, so SET TRANSACTION SNAPSHOT can still follow. The SET LOCAL that set the marker defined it in the session, so SHOW finds it.
 			if (_pServerState->m_bTransactionMarkerSet)
 			{
-				auto Marker = co_await _Client(&CPostgresClientActor::f_Execute, NStr::CStr("SELECT current_setting('malterlib.transaction_marker', true)")).f_Wrap();
+				auto Marker = co_await _Client(&CPostgresClientActor::f_Execute, NStr::CStr("SHOW malterlib.transaction_marker")).f_Wrap();
 				if (!Marker)
 					DMibLogWithCategory(PostgreSQL, Info, "Failed to read the transaction marker after raw SQL: {}", Marker.f_GetExceptionStr());
 				else if (Marker->m_Rows.f_GetLen() == 1 && Marker->m_Rows[0].m_Values[0].f_GetAsType<NStr::CStr>() == "on")
@@ -224,7 +225,7 @@ namespace NMib::NSQL::NPrivate
 
 		mp_bFinished = true;
 		mp_bEndedByServer = true;
-		// Raw SQL can end the transaction and leave session state that needs an asynchronous reset.
+		// Raw SQL can end the transaction and leave session state that the release discards.
 		if (!mp_pServerState->m_bStatementsDropped && !mp_pServerState->m_bDisconnected && !mp_pServerState->m_bRawSqlAttempted)
 			mp_ConnectionCheckout.f_MarkReusable();
 		mp_ConnectionCheckout = {};
@@ -291,6 +292,7 @@ namespace NMib::NSQL::NPrivate
 		co_return {};
 	}
 
+	// A failure leaves the batches already inserted in the transaction; callers that continue after it use a savepoint scope (CSqlTransaction::f_InsertMany).
 	NConcurrency::TCFuture<umint> CPostgresTransactionActor::f_InsertMany(CSqlBulkInsertOperation _Operation)
 	{
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
@@ -593,7 +595,8 @@ namespace NMib::NSQL::NPrivate
 		if (auto pException = _pTransaction->fp_CheckUsableInSequence())
 			co_return pException;
 
-		// An operation ahead in the sequence can drop prepared statements, so check the cache after acquiring the sequence.
+		// An operation ahead in the sequence can drop prepared statements, so check the cache after acquiring the sequence. The cache follows the schema generation
+		// of the checkout, as f_ApplySchema runs before transactions on the tables it changes.
 		auto bUsePrepared = !StatementEntry.m_Name.f_IsEmpty() && _pTransaction->mp_ConnectionCheckout.m_pPreparedSelectCache->f_Find(&Description) != nullptr;
 		auto bWarmPrepared = !bUsePrepared && !StatementEntry.m_Name.f_IsEmpty();
 
@@ -606,7 +609,7 @@ namespace NMib::NSQL::NPrivate
 		else
 			Rows = co_await _pTransaction->mp_ConnectionCheckout.m_Client(&CPostgresClientActor::f_ExecuteRows, fg_Move(Sql), fg_Move(PostgresParameters), nRowsPerBatch);
 
-		// A missing or invalidated statement continues to fail until prepared again. Stop using prepared statements in this transaction and keep the connection out of the pool.
+		// A missing or invalidated statement continues to fail until prepared again. Stop using prepared statements in this transaction, and leave the release to drop them.
 		auto fOnRowsFailed = [&](NException::CExceptionPointer const &_pException)
 			{
 				if (bUsePrepared && fg_PostgresIsStalePreparedStatementError(_pException))
@@ -746,6 +749,7 @@ namespace NMib::NSQL::NPrivate
 
 		// A statement can fail and end the transaction, as when COMMIT violates a deferred constraint.
 		auto Client = mp_ConnectionCheckout.m_Client;
+		mp_ConnectionCheckout.f_MarkSessionStateChanged();
 		auto CountersBefore = co_await fg_PostgresBeforeTransactionRawSql(Client, mp_pServerState);
 		auto Result = co_await fg_PostgresExecuteAffected(Client, fg_Move(Sql), fg_Move(Values)).f_Wrap();
 		co_await fg_PostgresSyncTransactionServerState(fg_Move(Client), mp_pServerState, CountersBefore);
@@ -770,6 +774,7 @@ namespace NMib::NSQL::NPrivate
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Parameters));
 
 		auto Client = mp_ConnectionCheckout.m_Client;
+		mp_ConnectionCheckout.f_MarkSessionStateChanged();
 		auto CountersBefore = co_await fg_PostgresBeforeTransactionRawSql(Client, mp_pServerState);
 		auto QueryResult = co_await Client(&CPostgresClientActor::f_ExecuteWithParameters, fg_Move(Sql), fg_Move(Values)).f_Wrap();
 		co_await fg_PostgresSyncTransactionServerState(fg_Move(Client), mp_pServerState, CountersBefore);
@@ -913,6 +918,7 @@ namespace NMib::NSQL::NPrivate
 		auto Values = co_await fg_PostgresValues(fg_Move(_Operation.m_Parameters));
 
 		auto Client = mp_ConnectionCheckout.m_Client;
+		mp_ConnectionCheckout.f_MarkSessionStateChanged();
 		auto CountersBefore = co_await fg_PostgresBeforeTransactionRawSql(Client, mp_pServerState);
 		auto Items = co_await Client(&CPostgresClientActor::f_ExecuteRowsStream, fg_Move(Sql), fg_Move(Values), nRowsPerBatch);
 		auto ItemsResult = co_await fg_Move(Items).f_GetPipelinedIterator(mp_nPipelineLength).f_Wrap();
@@ -1085,7 +1091,7 @@ namespace NMib::NSQL::NPrivate
 			if (fp_EndedByServer())
 				co_return DMibErrorDatabaseInstance("Cannot commit PostgreSQL transaction that raw SQL already ended");
 
-			// A scope that is still running can fail and must then be able to roll back its work. Dropping the connection rolls back the transaction.
+			// A scope that is still running can fail and must then be able to roll back its work. Releasing the connection without marking it reusable rolls back the transaction.
 			if (mp_Savepoints.f_HasOpenScope())
 			{
 				mp_ConnectionCheckout = {};

@@ -206,6 +206,13 @@ namespace NMib::NSQL
 		uint64 m_nResetTags = 0;
 	};
 
+	struct CPostgresSessionState
+	{
+		uint64 m_nStatementMismatches = 0;                                                  // Counts ErrorResponses with SQLSTATE 0A000, 26000 or 42P05, from stale statements.
+		EPostgresReadyForQueryStatus m_ReadyStatus = EPostgresReadyForQueryStatus::mc_Idle; // The status of the last ReadyForQuery.
+		bool m_bConnected = false;                                                          // The connection stays open only while every response was read to ReadyForQuery.
+	};
+
 	struct CPostgresErrorResponse
 	{
 		NStr::CStr m_Severity;
@@ -282,6 +289,7 @@ namespace NMib::NSQL
 		NConcurrency::TCFuture<void> f_SetOnConnectionLost(NConcurrency::TCActorFunctorWeak<NConcurrency::TCFuture<void> ()> _fOnConnectionLost);
 		NConcurrency::TCFuture<uint64> f_GetStatementDropCount();
 		NConcurrency::TCFuture<CPostgresSessionCounters> f_GetSessionCounters();
+		NConcurrency::TCFuture<CPostgresSessionState> f_GetSessionState();
 
 	private:
 		struct CInternal;
