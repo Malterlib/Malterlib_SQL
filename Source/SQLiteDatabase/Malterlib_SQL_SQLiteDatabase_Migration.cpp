@@ -1263,6 +1263,8 @@ namespace NMib::NSQL::NPrivate
 	{
 		using namespace NStr;
 
+		auto LiveColumns = co_await _Database.f_ColumnNames(_Table.f_Name());
+
 		auto fDeclares = [&](NStr::CStr const &_ColumnName)
 			{
 				for (auto const &Column : _Table.m_Columns)
@@ -1284,7 +1286,6 @@ namespace NMib::NSQL::NPrivate
 			}
 		;
 
-		auto LiveColumns = co_await _Database.f_ColumnNames(_Table.f_Name());
 		for (auto const &LiveColumn : LiveColumns)
 		{
 			if (!fDeclares(LiveColumn))
@@ -2488,13 +2489,9 @@ namespace NMib::NSQL::NPrivate
 			}
 		}
 
-		auto fUndeclared = [&](NStr::CStr const &_Constraint) -> NException::CExceptionPointer
+		auto fUndeclared = [TableName = _Table.f_Name()](NStr::CStr const &_Constraint) -> NException::CExceptionPointer
 			{
-				return DMibErrorDatabaseInstance
-					(
-						"SQLite table '{}' has constraint {} that the schema does not declare; adopting the table would drop it"_f << _Table.f_Name() << _Constraint
-					)
-				;
+				return DMibErrorDatabaseInstance("SQLite table '{}' has constraint {} that the schema does not declare; adopting the table would drop it"_f << TableName << _Constraint);
 			}
 		;
 
