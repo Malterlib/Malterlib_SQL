@@ -237,7 +237,7 @@ namespace NMib::NSQL::NPrivate
 
 	struct CSQLiteDatabaseBackendActor : public ICSqlDatabaseBackendActor
 	{
-		CSQLiteDatabaseBackendActor(ICSqlSchemaVersions const *_pSchemaVersions, CSQLiteDatabaseBackendSettings _Settings);
+		CSQLiteDatabaseBackendActor(DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions, CSQLiteDatabaseBackendSettings _Settings);
 
 		static NConcurrency::TCAsyncGenerator<CSqlRowDataBatch> fs_Select(CSQLiteDatabaseBackendActor *_pBackend, CSqlSelectOperation _Operation);
 		static NConcurrency::TCFuture<umint> fs_Count(CSQLiteDatabaseBackendActor *_pBackend, CSqlSelectOperation _Operation);

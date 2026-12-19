@@ -15,7 +15,9 @@ namespace NMib::NSQL
 		uint32 m_nPipelineLength = 5;
 	};
 
-	NConcurrency::TCActor<ICSqlDatabaseBackendActor> fg_CreateDatabaseBackendSQLite(ICSqlSchemaVersions const *_pSchemaVersions, CSQLiteDatabaseBackendSettings &&_Settings);
+	auto fg_CreateDatabaseBackendSQLite(DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions, CSQLiteDatabaseBackendSettings &&_Settings)
+		-> NConcurrency::TCActor<ICSqlDatabaseBackendActor>
+	;
 	NConcurrency::TCWrapped<CSqlSchemaMigrationPlan> fg_SqlitePlanSchemaMigration(ICSqlSchemaVersions const &_SchemaVersions, NStr::CStr const *_pCurrentVersionID = nullptr);
 }
 

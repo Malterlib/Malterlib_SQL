@@ -36,7 +36,7 @@ namespace
 
 	auto fg_CreateSqliteBenchmarkBackendFactory(CStr &&_Path)
 	{
-		return [Path = fg_Move(_Path)](ICSqlSchemaVersions const *_pSchemaVersions)
+		return [Path = fg_Move(_Path)](DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions)
 			{
 				CSQLiteDatabaseBackendSettings Settings;
 				Settings.m_Path = Path;
@@ -49,7 +49,7 @@ namespace
 
 	auto fg_CreatePostgresBenchmarkBackendFactory(CPostgresConnectionSettings &&_Settings)
 	{
-		return [Settings = fg_Move(_Settings)](ICSqlSchemaVersions const *_pSchemaVersions)
+		return [Settings = fg_Move(_Settings)](DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions)
 			{
 				return fg_CreateDatabaseBackendPostgres(_pSchemaVersions, {.m_ConnectionSettings = CPostgresConnectionSettings(Settings)});
 			}

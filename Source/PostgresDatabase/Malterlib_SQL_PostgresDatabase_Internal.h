@@ -138,7 +138,7 @@ namespace NMib::NSQL::NPrivate
 
 	struct CPostgresDatabaseBackendActor : public ICSqlDatabaseBackendActor
 	{
-		CPostgresDatabaseBackendActor(ICSqlSchemaVersions const *_pSchemaVersions, CPostgresDatabaseBackendSettings _Settings);
+		CPostgresDatabaseBackendActor(DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions, CPostgresDatabaseBackendSettings _Settings);
 
 		static NConcurrency::TCAsyncGenerator<CSqlRowDataBatch> fs_Select(CPostgresDatabaseBackendActor *_pBackend, CSqlSelectOperation _Operation);
 		static NConcurrency::TCFuture<umint> fs_Count(CPostgresDatabaseBackendActor *_pBackend, CSqlSelectOperation _Operation);

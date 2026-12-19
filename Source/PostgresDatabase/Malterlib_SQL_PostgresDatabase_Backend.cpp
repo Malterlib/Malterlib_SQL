@@ -405,7 +405,7 @@ namespace NMib::NSQL::NPrivate
 		return nullptr;
 	}
 
-	void fg_PostgresRenameColumnReference(NContainer::TCVector<NStr::CStr const *> &_Columns, NStr::CStr const *_pOldName, NStr::CStr const *_pNewName)
+	void fg_PostgresRenameColumnReference(NContainer::TCVector<NStr::CStr const *> &_Columns, NStr::CStr const *_pOldName, DMibKeepsArgument NStr::CStr const *_pNewName)
 	{
 		for (auto &pColumn : _Columns)
 		{

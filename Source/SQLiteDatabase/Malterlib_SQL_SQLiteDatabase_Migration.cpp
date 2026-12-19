@@ -121,7 +121,7 @@ namespace NMib::NSQL::NPrivate
 		return Table;
 	}
 
-	void fg_SqliteRenameColumnReference(NContainer::TCVector<NStr::CStr const *> &_Columns, NStr::CStr const *_pOldName, NStr::CStr const *_pNewName)
+	void fg_SqliteRenameColumnReference(NContainer::TCVector<NStr::CStr const *> &_Columns, NStr::CStr const *_pOldName, DMibKeepsArgument NStr::CStr const *_pNewName)
 	{
 		for (auto &pColumn : _Columns)
 		{

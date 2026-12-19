@@ -356,7 +356,7 @@ namespace
 					auto CleanupClient = co_await fg_AsyncDestroy(Client);
 					co_await Client(&CPostgresClientActor::f_Connect, CPostgresConnectionSettings(_Settings)).f_Timeout(gc_Timeout, "Timed out connecting PostgreSQL reset client");
 
-					auto fCreateBackend = [_Settings](ICSqlSchemaVersions const *_pSchemaVersions)
+					auto fCreateBackend = [_Settings](DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions)
 						{
 							return fg_CreateDatabaseBackendPostgres(_pSchemaVersions, {.m_ConnectionSettings = CPostgresConnectionSettings(_Settings)});
 						}

@@ -241,7 +241,7 @@ namespace NMib::NSQL::NTest::NSQLiteDatabase
 
 	auto fg_CreateSqliteBackendFactory(CStr const &_Path)
 	{
-		return [Path = _Path](ICSqlSchemaVersions const *_pSchemaVersions)
+		return [Path = _Path](DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions)
 			{
 				CSQLiteDatabaseBackendSettings Settings;
 				Settings.m_Path = Path;

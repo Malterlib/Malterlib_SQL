@@ -16,7 +16,9 @@ namespace NMib::NSQL
 		uint32 m_nPipelineLength = 5;
 	};
 
-	NConcurrency::TCActor<ICSqlDatabaseBackendActor> fg_CreateDatabaseBackendPostgres(ICSqlSchemaVersions const *_pSchemaVersions, CPostgresDatabaseBackendSettings &&_Settings);
+	auto fg_CreateDatabaseBackendPostgres(DMibKeepsArgument ICSqlSchemaVersions const *_pSchemaVersions, CPostgresDatabaseBackendSettings &&_Settings)
+		-> NConcurrency::TCActor<ICSqlDatabaseBackendActor>
+	;
 	NConcurrency::TCWrapped<CSqlSchemaMigrationPlan> fg_PostgresPlanSchemaMigration(ICSqlSchemaVersions const &_SchemaVersions, NStr::CStr const *_pCurrentVersionID = nullptr);
 }
 
