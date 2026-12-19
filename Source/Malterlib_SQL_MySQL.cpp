@@ -225,20 +225,20 @@ bool CMySqlQueryInstance::f_BindParameter(int _iParam, int _TypeID, void const *
 		break;
 	case TCTypeID<NTime::CTime>::mc_TypeID:
 		{
-			Param.m_Value = fg_GetFullTimeStr(*(NTime::CTime *)_pParam);
+			Param.m_Value = fg_GetFullTimeStr(*(NTime::CTime const *)_pParam);
 			Param.m_TypeID = TCTypeID<CStr>::mc_TypeID;
 		}
 		break;
 	case TCTypeID<CStr>::mc_TypeID:
 		{
 			Param.m_TypeID = TCTypeID<CStr>::mc_TypeID;
-			Param.m_Value = *(CStr *)_pParam;
+			Param.m_Value = *(CStr const *)_pParam;
 		}
 		break;
 	case TCTypeID<CWStr>::mc_TypeID:
 		{
 			Param.m_TypeID = TCTypeID<CStr>::mc_TypeID;
-			Param.m_Value = *(CWStr *)_pParam;
+			Param.m_Value = *(CWStr const *)_pParam;
 		}
 		break;
 
@@ -256,36 +256,36 @@ bool CMySqlQueryInstance::f_BindParameter(int _iParam, int _TypeID, void const *
 	case TCTypeID<fp32>::mc_TypeID:
 		{
 			Param.m_TypeID = TCTypeID<fp32>::mc_TypeID;
-			Param.m_Value = (*(fp32 *)_pParam).f_Get();
+			Param.m_Value = (*(fp32 const *)_pParam).f_Get();
 		}
 		break;
 	case TCTypeID<fp64>::mc_TypeID:
 		{
 			Param.m_TypeID = TCTypeID<fp64>::mc_TypeID;
-			Param.m_Value = (*(fp64 *)_pParam).f_Get();
+			Param.m_Value = (*(fp64 const *)_pParam).f_Get();
 		}
 		break;
 
 	case TCTypeID<int32>::mc_TypeID:
 		{
-			Param.m_Value = *(int32 *)_pParam;
+			Param.m_Value = *(int32 const *)_pParam;
 		}
 		break;
 	case TCTypeID<uint32>::mc_TypeID:
 		{
 			Param.m_TypeID = TCTypeID<uint32>::mc_TypeID;
-			Param.m_Value = *(uint32 *)_pParam;
+			Param.m_Value = *(uint32 const *)_pParam;
 		}
 		break;
 	case TCTypeID<int64>::mc_TypeID:
 		{
-			Param.m_Value = *(int64 *)_pParam;
+			Param.m_Value = *(int64 const *)_pParam;
 		}
 		break;
 	case TCTypeID<uint64>::mc_TypeID:
 		{
 			Param.m_TypeID = TCTypeID<uint64>::mc_TypeID;
-			Param.m_Value = *(uint64 *)_pParam;
+			Param.m_Value = *(uint64 const *)_pParam;
 		}
 		break;
 	default: return false;
