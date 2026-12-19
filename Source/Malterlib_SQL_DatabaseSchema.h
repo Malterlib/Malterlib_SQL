@@ -491,7 +491,7 @@ namespace NMib::NSQL
 		CSqlSchemaMigrationDescription f_DescribeMigration(NStr::CStr const *_pFromVersionID) const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachOperation(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachOperation(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nOperations = sizeof...(tp_COperations);
 
@@ -511,10 +511,10 @@ namespace NMib::NSQL
 		NContainer::TCVector<CSqlSchemaMigrationDescription> f_DescribeMigrations() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachMigration(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachMigration(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachVersion(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachVersion(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nMigrations = sizeof...(tp_CMigrations);
 
@@ -645,7 +645,7 @@ namespace NMib::NSQL
 		using CColumns = NStorage::TCTuple<tp_CColumns...>;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumn(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumn(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nColumns = sizeof...(tp_CColumns);
 
@@ -665,7 +665,7 @@ namespace NMib::NSQL
 		CSqlIndexDescription f_Describe() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nColumns = t_nColumns;
 
@@ -686,7 +686,7 @@ namespace NMib::NSQL
 		template <typename tf_CColumns>
 		CSqlIndexDescription f_Describe(tf_CColumns const &_Columns) const;
 		template <typename tf_CColumns, typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_CColumns const &_Columns, tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(tf_CColumns const &_Columns, DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nColumns = sizeof...(tp_pMembers);
 
@@ -700,7 +700,7 @@ namespace NMib::NSQL
 		using CIndexes = NStorage::TCTuple<tp_CIndexes...>;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachIndex(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachIndex(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nIndexes = sizeof...(tp_CIndexes);
 
@@ -711,7 +711,7 @@ namespace NMib::NSQL
 	struct TCSqlColumnNames
 	{
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nColumns = t_nColumns;
 
@@ -724,7 +724,7 @@ namespace NMib::NSQL
 		constexpr NStr::CStr const &f_TableName() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nColumns = t_nColumns;
 
@@ -743,7 +743,7 @@ namespace NMib::NSQL
 		CSqlConstraintDescription f_Describe() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr ESqlConstraintType mc_Type = t_Type;
 		static constexpr umint mc_nColumns = t_nColumns;
@@ -763,7 +763,7 @@ namespace NMib::NSQL
 		template <typename tf_CColumns>
 		CSqlConstraintDescription f_Describe(tf_CColumns const &_Columns) const;
 		template <typename tf_CColumns, typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_CColumns const &_Columns, tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(tf_CColumns const &_Columns, DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 		template <typename tf_CMember>
 		constexpr bool f_MemberIsInConstraint(tf_CMember _pMember) const;
 
@@ -810,10 +810,10 @@ namespace NMib::NSQL
 		CSqlConstraintDescription f_Describe() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachReferencedColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachReferencedColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr ESqlConstraintType mc_Type = ESqlConstraintType::mc_ForeignKey;
 		static constexpr umint mc_nColumns = t_nColumns;
@@ -845,10 +845,10 @@ namespace NMib::NSQL
 		template <typename tf_CColumns>
 		CSqlConstraintDescription f_Describe(tf_CColumns const &_Columns) const;
 		template <typename tf_CColumns, typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumnName(tf_CColumns const &_Columns, tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumnName(tf_CColumns const &_Columns, DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachReferencedColumnName(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachReferencedColumnName(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr ESqlConstraintType mc_Type = ESqlConstraintType::mc_ForeignKey;
 		static constexpr umint mc_nColumns = sizeof...(tp_pMembers);
@@ -866,7 +866,7 @@ namespace NMib::NSQL
 		using CConstraints = NStorage::TCTuple<tp_CConstraints...>;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachConstraint(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachConstraint(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nConstraints = sizeof...(tp_CConstraints);
 
@@ -892,13 +892,13 @@ namespace NMib::NSQL
 		NContainer::TCVector<CSqlConstraintDescription> f_DescribeConstraints() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachColumn(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachColumn(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachIndex(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachIndex(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachConstraint(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachConstraint(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nColumns = CColumns::mc_nColumns;
 		static constexpr umint mc_nIndexes = CIndexes::mc_nIndexes;
@@ -995,7 +995,7 @@ namespace NMib::NSQL
 		NContainer::TCVector<CSqlTableDescription> f_DescribeTables() const;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachTable(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachTable(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr ESqlDialect mc_Dialects = t_Dialects;
 		static constexpr umint mc_nTables = sizeof...(tp_CTables);
@@ -1036,7 +1036,7 @@ namespace NMib::NSQL
 		NContainer::TCVector<CSqlSchemaMigrationDescription> f_DescribeMigrations() const override;
 
 		template <typename tf_FFunctor>
-		constexpr decltype(auto) f_ForEachVersion(tf_FFunctor &&_fFunctor) const;
+		constexpr decltype(auto) f_ForEachVersion(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
 
 		static constexpr umint mc_nVersions = CSchemaMigrations::mc_nMigrations;
 		static_assert(mc_nVersions > 0);

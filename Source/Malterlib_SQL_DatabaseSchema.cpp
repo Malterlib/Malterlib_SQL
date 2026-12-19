@@ -38,7 +38,7 @@ namespace NMib::NSQL::NPrivate
 		// PostgreSQL uses brackets for subscripts and can delimit strings with dollar quotes.
 		// _bFromFirstParenthesis skips names before the first opening parenthesis, including the index and table names in CREATE INDEX.
 		template <typename tf_FOnToken>
-		void fg_ForEachIdentifier(NStr::CStr const &_Sql, bool _bPostgres, bool _bFromFirstParenthesis, tf_FOnToken &&_fOnToken)
+		void fg_ForEachIdentifier(NStr::CStr const &_Sql, bool _bPostgres, bool _bFromFirstParenthesis, DMibRunsGivenFunctionInPlace tf_FOnToken &&_fOnToken)
 		{
 			bool bReporting = !_bFromFirstParenthesis;
 			ch8 const *pSql = _Sql.f_GetStr();
