@@ -529,9 +529,9 @@ namespace NMib::NSQL
 	{
 		using CSqlType = t_CType;
 
-		static CSqlType const &fs_ToSqlStorage(CSqlType const &_Value);
+		static CSqlType const &fs_ToSqlStorage(DMibReturnsPart() CSqlType const &_Value);
 		static CSqlType &&fs_ToSqlStorage(CSqlType &&_Value);
-		static CSqlType const &fs_FromSqlStorage(CSqlType const &_Value);
+		static CSqlType const &fs_FromSqlStorage(DMibReturnsPart() CSqlType const &_Value);
 		static CSqlType &&fs_FromSqlStorage(CSqlType &&_Value);
 
 		static constexpr bool mc_bSupported = true;

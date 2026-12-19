@@ -676,7 +676,7 @@ namespace NMib::NSQL
 {
 	namespace
 	{
-		auto fg_SqlFindMigration(NContainer::TCVector<CSqlSchemaMigrationDescription> const &_Migrations, NStr::CStr const &_FromVersionID, NStr::CStr const &_ToVersionID)
+		auto fg_SqlFindMigration(DMibReturnsPart() NContainer::TCVector<CSqlSchemaMigrationDescription> const &_Migrations, NStr::CStr const &_FromVersionID, NStr::CStr const &_ToVersionID)
 			-> CSqlSchemaMigrationDescription const *
 		{
 			for (auto const &Migration : _Migrations)

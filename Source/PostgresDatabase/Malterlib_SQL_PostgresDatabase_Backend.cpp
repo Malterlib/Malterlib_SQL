@@ -383,7 +383,7 @@ namespace NMib::NSQL::NPrivate
 		return {};
 	}
 
-	CSqlTableDescription const *fg_PostgresFindTable(CSqlSchemaVersionDescription const &_Schema, NStr::CStr const &_TableName)
+	CSqlTableDescription const *fg_PostgresFindTable(DMibReturnsPart() CSqlSchemaVersionDescription const &_Schema, NStr::CStr const &_TableName)
 	{
 		for (auto const &Table : _Schema.m_Database.m_Tables)
 		{
@@ -394,7 +394,7 @@ namespace NMib::NSQL::NPrivate
 		return nullptr;
 	}
 
-	CSqlTableDescription *fg_PostgresFindTable(CSqlSchemaVersionDescription &_Schema, NStr::CStr const &_TableName)
+	CSqlTableDescription *fg_PostgresFindTable(DMibReturnsPart() CSqlSchemaVersionDescription &_Schema, NStr::CStr const &_TableName)
 	{
 		for (auto &Table : _Schema.m_Database.m_Tables)
 		{
@@ -2075,7 +2075,12 @@ namespace NMib::NSQL::NPrivate
 
 	// The previous table that the migration's renames turn into the target table. Its name is the live table's name before the migration's operations run.
 	// A table that the migration drops turns into no target table, also when a later rename reuses its name.
-	auto fg_PostgresFindPreviousTableOfTarget(CSqlSchemaVersionDescription const &_PreviousSchema, CSqlSchemaMigrationDescription const &_Migration, NStr::CStr const &_TargetTableName)
+	auto fg_PostgresFindPreviousTableOfTarget
+		(
+			DMibReturnsPart() CSqlSchemaVersionDescription const &_PreviousSchema
+			, CSqlSchemaMigrationDescription const &_Migration
+			, NStr::CStr const &_TargetTableName
+		)
 		-> CSqlTableDescription const *
 	{
 		for (auto const &PreviousTable : _PreviousSchema.m_Database.m_Tables)

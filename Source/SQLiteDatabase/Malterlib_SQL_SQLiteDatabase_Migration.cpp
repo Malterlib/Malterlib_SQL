@@ -5,7 +5,7 @@
 
 namespace NMib::NSQL::NPrivate
 {
-	CSqlTableDescription const *fg_SqliteFindTable(CSqlSchemaVersionDescription const &_Schema, NStr::CStr const &_TableName)
+	CSqlTableDescription const *fg_SqliteFindTable(DMibReturnsPart() CSqlSchemaVersionDescription const &_Schema, NStr::CStr const &_TableName)
 	{
 		for (auto const &Table : _Schema.m_Database.m_Tables)
 		{
@@ -16,7 +16,7 @@ namespace NMib::NSQL::NPrivate
 		return nullptr;
 	}
 
-	CSqlTableDescription *fg_SqliteFindTable(CSqlSchemaVersionDescription &_Schema, NStr::CStr const &_TableName)
+	CSqlTableDescription *fg_SqliteFindTable(DMibReturnsPart() CSqlSchemaVersionDescription &_Schema, NStr::CStr const &_TableName)
 	{
 		for (auto &Table : _Schema.m_Database.m_Tables)
 		{
