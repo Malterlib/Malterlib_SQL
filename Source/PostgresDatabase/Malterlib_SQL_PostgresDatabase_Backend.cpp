@@ -704,7 +704,7 @@ namespace NMib::NSQL::NPrivate
 	// A renamed CHECK gets a second copy, which enforces the same rule and is dropped by name before that name is added again.
 	// A table declares each rule once, so at most one declared constraint matches a tracked one missing by name. A UNIQUE constraint on the primary key
 	// columns repeats the key, and CREATE TABLE leaves it out.
-	auto fg_PostgresRenamedConstraint(CSqlTableDescription const &_Table, CSqlTableDescription const *_pPreviousTable, CSqlConstraintDescription const &_Constraint)
+	auto fg_PostgresRenamedConstraint(CSqlTableDescription const &_Table, DMibReturnsPart() CSqlTableDescription const *_pPreviousTable, CSqlConstraintDescription const &_Constraint)
 		-> CSqlConstraintDescription const *
 	{
 		if (!_pPreviousTable || _Constraint.m_Type == ESqlConstraintType::mc_Check)
