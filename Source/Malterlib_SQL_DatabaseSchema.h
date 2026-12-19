@@ -415,7 +415,7 @@ namespace NMib::NSQL
 	struct CSqlSchemaRenameTable
 	{
 		constexpr CSqlSchemaRenameTable() = default;
-		constexpr CSqlSchemaRenameTable(NStr::CStr const *_pOldName, NStr::CStr const *_pNewName);
+		constexpr CSqlSchemaRenameTable(DMibKeepsArgument NStr::CStr const *_pOldName, DMibKeepsArgument NStr::CStr const *_pNewName);
 
 		CSqlSchemaMigrationOperationDescription f_Describe() const;
 
@@ -426,7 +426,7 @@ namespace NMib::NSQL
 	struct CSqlSchemaRenameColumn
 	{
 		constexpr CSqlSchemaRenameColumn() = default;
-		constexpr CSqlSchemaRenameColumn(NStr::CStr const *_pTableName, NStr::CStr const *_pOldName, NStr::CStr const *_pNewName);
+		constexpr CSqlSchemaRenameColumn(DMibKeepsArgument NStr::CStr const *_pTableName, DMibKeepsArgument NStr::CStr const *_pOldName, DMibKeepsArgument NStr::CStr const *_pNewName);
 
 		CSqlSchemaMigrationOperationDescription f_Describe() const;
 
@@ -438,7 +438,7 @@ namespace NMib::NSQL
 	struct CSqlSchemaRebuildTable
 	{
 		constexpr CSqlSchemaRebuildTable() = default;
-		constexpr CSqlSchemaRebuildTable(NStr::CStr const *_pTableName);
+		constexpr CSqlSchemaRebuildTable(DMibKeepsArgument NStr::CStr const *_pTableName);
 
 		CSqlSchemaMigrationOperationDescription f_Describe() const;
 
@@ -448,7 +448,7 @@ namespace NMib::NSQL
 	struct CSqlSchemaDropTable
 	{
 		constexpr CSqlSchemaDropTable() = default;
-		constexpr CSqlSchemaDropTable(NStr::CStr const *_pTableName);
+		constexpr CSqlSchemaDropTable(DMibKeepsArgument NStr::CStr const *_pTableName);
 
 		CSqlSchemaMigrationOperationDescription f_Describe() const;
 
@@ -458,7 +458,7 @@ namespace NMib::NSQL
 	struct CSqlSchemaDropColumn
 	{
 		constexpr CSqlSchemaDropColumn() = default;
-		constexpr CSqlSchemaDropColumn(NStr::CStr const *_pTableName, NStr::CStr const *_pColumnName);
+		constexpr CSqlSchemaDropColumn(DMibKeepsArgument NStr::CStr const *_pTableName, DMibKeepsArgument NStr::CStr const *_pColumnName);
 
 		CSqlSchemaMigrationOperationDescription f_Describe() const;
 
@@ -469,7 +469,7 @@ namespace NMib::NSQL
 	struct CSqlSchemaUpdateColumnSql
 	{
 		constexpr CSqlSchemaUpdateColumnSql() = default;
-		constexpr CSqlSchemaUpdateColumnSql(NStr::CStr const *_pTableName, NStr::CStr const *_pColumnName, NStr::CStr const *_pSql);
+		constexpr CSqlSchemaUpdateColumnSql(DMibKeepsArgument NStr::CStr const *_pTableName, DMibKeepsArgument NStr::CStr const *_pColumnName, DMibKeepsArgument NStr::CStr const *_pSql);
 
 		CSqlSchemaMigrationOperationDescription f_Describe() const;
 
@@ -488,7 +488,7 @@ namespace NMib::NSQL
 		constexpr TCSqlSchemaMigration(CSchemaVersion _SchemaVersion, COperations _Operations);
 
 		CSqlSchemaVersionDescription f_DescribeVersion() const;
-		CSqlSchemaMigrationDescription f_DescribeMigration(NStr::CStr const *_pFromVersionID) const;
+		CSqlSchemaMigrationDescription f_DescribeMigration(DMibKeepsArgument NStr::CStr const *_pFromVersionID) const;
 
 		template <typename tf_FFunctor>
 		constexpr decltype(auto) f_ForEachOperation(DMibRunsGivenFunctionInPlace tf_FFunctor &&_fFunctor) const;
@@ -616,7 +616,7 @@ namespace NMib::NSQL
 		static_assert(TCSqlTypeTraits<CStoredMember>::mc_bSupported, "Unsupported SQL column member type");
 
 		constexpr TCSqlColumn() = default;
-		constexpr TCSqlColumn(NStr::CStr const *_pName, t_CMember t_CRow:: *_pMember, ESqlColumnType _Type, CSqlColumnOptions _Options);
+		constexpr TCSqlColumn(DMibKeepsArgument NStr::CStr const *_pName, t_CMember t_CRow:: *_pMember, ESqlColumnType _Type, CSqlColumnOptions _Options);
 
 		constexpr NStr::CStr const &f_Name() const;
 		constexpr NStr::CStr const &f_DefaultSql() const;
@@ -656,7 +656,7 @@ namespace NMib::NSQL
 	struct TCSqlIndex : public ICSqlIndex
 	{
 		constexpr TCSqlIndex() = default;
-		constexpr TCSqlIndex(NStr::CStr const *_pName, ESqlIndexFlag _Flags, NStr::CStr const * const (&_ColumnNames)[t_nColumns]);
+		constexpr TCSqlIndex(DMibKeepsArgument NStr::CStr const *_pName, ESqlIndexFlag _Flags, NStr::CStr const * const (&_ColumnNames)[t_nColumns]);
 
 		constexpr NStr::CStr const &f_Name() const;
 
@@ -678,7 +678,7 @@ namespace NMib::NSQL
 	struct TCSqlMemberIndex
 	{
 		constexpr TCSqlMemberIndex() = default;
-		constexpr TCSqlMemberIndex(NStr::CStr const *_pName, ESqlIndexFlag _Flags);
+		constexpr TCSqlMemberIndex(DMibKeepsArgument NStr::CStr const *_pName, ESqlIndexFlag _Flags);
 
 		constexpr NStr::CStr const &f_Name() const;
 		constexpr bool f_IsUnique() const;
@@ -736,7 +736,7 @@ namespace NMib::NSQL
 	struct TCSqlColumnConstraint : public ICSqlConstraint
 	{
 		constexpr TCSqlColumnConstraint() = default;
-		constexpr TCSqlColumnConstraint(NStr::CStr const *_pName, NStr::CStr const * const (&_ColumnNames)[t_nColumns]);
+		constexpr TCSqlColumnConstraint(DMibKeepsArgument NStr::CStr const *_pName, NStr::CStr const * const (&_ColumnNames)[t_nColumns]);
 
 		constexpr NStr::CStr const &f_Name() const;
 
@@ -756,7 +756,7 @@ namespace NMib::NSQL
 	struct TCSqlMemberColumnConstraint
 	{
 		constexpr TCSqlMemberColumnConstraint() = default;
-		constexpr TCSqlMemberColumnConstraint(NStr::CStr const *_pName);
+		constexpr TCSqlMemberColumnConstraint(DMibKeepsArgument NStr::CStr const *_pName);
 
 		constexpr NStr::CStr const &f_Name() const;
 
@@ -776,7 +776,7 @@ namespace NMib::NSQL
 	struct CSqlCheckConstraint : public ICSqlConstraint
 	{
 		constexpr CSqlCheckConstraint() = default;
-		constexpr CSqlCheckConstraint(NStr::CStr const *_pName, NStr::CStr const *_pCheckSql);
+		constexpr CSqlCheckConstraint(DMibKeepsArgument NStr::CStr const *_pName, DMibKeepsArgument NStr::CStr const *_pCheckSql);
 
 		constexpr NStr::CStr const &f_Name() const;
 		constexpr NStr::CStr const &f_CheckSql() const;
@@ -796,7 +796,7 @@ namespace NMib::NSQL
 		constexpr TCSqlForeignKeyConstraint() = default;
 		constexpr TCSqlForeignKeyConstraint
 			(
-				NStr::CStr const *_pName
+				DMibKeepsArgument NStr::CStr const *_pName
 				, TCSqlColumnNames<t_nColumns> _Columns
 				, TCSqlForeignKeyReference<t_nReferencedColumns> _Reference
 				, ESqlForeignKeyAction _OnDelete
@@ -832,7 +832,7 @@ namespace NMib::NSQL
 		constexpr TCSqlMemberForeignKeyConstraint() = default;
 		constexpr TCSqlMemberForeignKeyConstraint
 			(
-				NStr::CStr const *_pName
+				DMibKeepsArgument NStr::CStr const *_pName
 				, TCSqlForeignKeyReference<t_nReferencedColumns> _Reference
 				, ESqlForeignKeyAction _OnDelete
 				, ESqlForeignKeyAction _OnUpdate
@@ -882,7 +882,7 @@ namespace NMib::NSQL
 		using CConstraints = t_CConstraints;
 
 		constexpr TCSqlTable() = default;
-		constexpr TCSqlTable(NStr::CStr const *_pName, CColumns _Columns, CIndexes _Indexes, CConstraints _Constraints);
+		constexpr TCSqlTable(DMibKeepsArgument NStr::CStr const *_pName, CColumns _Columns, CIndexes _Indexes, CConstraints _Constraints);
 
 		constexpr NStr::CStr const &f_Name() const;
 		CSqlTableDescription f_Describe() const override;
@@ -987,7 +987,7 @@ namespace NMib::NSQL
 		using CTables = NStorage::TCTuple<tp_CTables...>;
 
 		constexpr TCSqlDatabase() = default;
-		constexpr TCSqlDatabase(NStr::CStr const *_pName, CTables _Tables);
+		constexpr TCSqlDatabase(DMibKeepsArgument NStr::CStr const *_pName, CTables _Tables);
 
 		constexpr NStr::CStr const &f_Name() const;
 
@@ -1011,7 +1011,7 @@ namespace NMib::NSQL
 		using CDatabase = t_CDatabase;
 
 		constexpr TCSqlSchemaVersion() = default;
-		constexpr TCSqlSchemaVersion(NStr::CStr const *_pID, CDatabase _Database);
+		constexpr TCSqlSchemaVersion(DMibKeepsArgument NStr::CStr const *_pID, CDatabase _Database);
 
 		constexpr NStr::CStr const &f_ID() const;
 
