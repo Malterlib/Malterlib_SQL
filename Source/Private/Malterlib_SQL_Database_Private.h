@@ -6,7 +6,7 @@
 namespace NMib::NSQL::NPrivate
 {
 	template <ESqlJoinType tf_JoinType, typename tf_CJoinSelect, typename tf_CNextTable, typename tf_CJoinOn>
-	consteval auto fg_SqlAppendPreparedJoin(tf_CJoinSelect const &_Select, tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn);
+	consteval auto fg_SqlAppendPreparedJoin(tf_CJoinSelect const &_Select, DMibKeepsArgument tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn);
 
 	template <auto &t_PreparedInsert>
 	inline constexpr CSqlInsertOperationDescription gc_SqlInsertOperationDescription =

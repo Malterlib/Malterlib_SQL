@@ -2335,7 +2335,7 @@ namespace NMib::NSQL::NPrivate
 	consteval auto fg_SqlAppendPreparedJoin
 		(
 			TCSqlPreparedJoinNSelect<TCSqlJoinedTables<tfp_CTables...>, TCSqlJoinTerms<tfp_CTerms...>> const &_Select
-			, tf_CNextTable const &_NextTable
+			, DMibKeepsArgument tf_CNextTable const &_NextTable
 			, tf_CJoinOn _JoinOn
 			, std::index_sequence<tfp_iTables...> _TableIndices
 			, std::index_sequence<tfp_iTerms...> _TermIndices

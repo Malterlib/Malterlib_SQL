@@ -917,7 +917,7 @@ namespace NMib::NSQL
 		using CTable = t_CTable;
 		using CRow = typename CTable::CRow;
 
-		constexpr TCSqlRepository(CTable const &_Table);
+		constexpr TCSqlRepository(DMibKeepsArgument CTable const &_Table);
 
 		static constexpr auto mc_pIDMember = t_pIDMember;
 		static constexpr auto mc_pVersionMember = t_pVersionMember;
@@ -1179,7 +1179,7 @@ namespace NMib::NSQL
 	;
 
 	template <auto tf_pIDMember, auto tf_pVersionMember, auto ...tfp_pSaveMembers, typename tf_CTable>
-	consteval auto fg_SqlRepository(tf_CTable const &_Table);
+	consteval auto fg_SqlRepository(DMibKeepsArgument tf_CTable const &_Table);
 
 	template <typename ...tfp_CTables>
 	consteval auto fg_SqlDatabase(NStr::TCStrConst<NStr::CStr> _Name, tfp_CTables && ...p_Tables);

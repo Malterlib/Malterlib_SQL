@@ -1020,7 +1020,7 @@ namespace NMib::NSQL
 		constexpr TCSqlPreparedSelect() = default;
 		constexpr TCSqlPreparedSelect
 			(
-				CTable const &_Table
+				DMibKeepsArgument CTable const &_Table
 				, CPredicate _Predicate
 				, COrderBy _OrderBy = {}
 				, CLimitOffset _LimitOffset = {}
@@ -1118,7 +1118,7 @@ namespace NMib::NSQL
 		static_assert(sizeof...(tp_CTerms) == sizeof...(tp_CTables) - 1);
 
 		constexpr TCSqlPreparedJoinNSelect() = default;
-		constexpr TCSqlPreparedJoinNSelect(tp_CTables const & ...p_Tables, typename tp_CTerms::CJoinOn ...p_JoinOns);
+		constexpr TCSqlPreparedJoinNSelect(DMibKeepsArgument tp_CTables const & ...p_Tables, typename tp_CTerms::CJoinOn ...p_JoinOns);
 		TCSqlPreparedJoinNSelect(TCSqlPreparedJoinNSelect const &_Other) = delete;
 		TCSqlPreparedJoinNSelect(TCSqlPreparedJoinNSelect &&_Other) = delete;
 		TCSqlPreparedJoinNSelect &operator = (TCSqlPreparedJoinNSelect const &_Other) = delete;
@@ -1126,9 +1126,9 @@ namespace NMib::NSQL
 
 		CSqlPreparedSelectStatementDescription f_Describe() const override;
 		template <typename tf_CNextTable, typename tf_CJoinOn>
-		consteval auto f_InnerJoin(tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
+		consteval auto f_InnerJoin(DMibKeepsArgument tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
 		template <typename tf_CNextTable, typename tf_CJoinOn>
-		consteval auto f_LeftJoin(tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
+		consteval auto f_LeftJoin(DMibKeepsArgument tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
 
 		NStorage::TCTuple<tp_CTables const & ...> m_Tables;
 		NStorage::TCTuple<typename tp_CTerms::CJoinOn...> m_JoinOns;
@@ -1144,7 +1144,7 @@ namespace NMib::NSQL
 		using CRow = NStorage::TCTuple<typename CLeftTable::CRow, typename CRightTable::CRow>;
 
 		constexpr TCSqlPreparedJoinSelect() = default;
-		constexpr TCSqlPreparedJoinSelect(CLeftTable const &_LeftTable, CRightTable const &_RightTable, CJoinOn _JoinOn);
+		constexpr TCSqlPreparedJoinSelect(DMibKeepsArgument CLeftTable const &_LeftTable, DMibKeepsArgument CRightTable const &_RightTable, CJoinOn _JoinOn);
 		TCSqlPreparedJoinSelect(TCSqlPreparedJoinSelect const &_Other) = delete;
 		TCSqlPreparedJoinSelect(TCSqlPreparedJoinSelect &&_Other) = delete;
 
@@ -1153,9 +1153,9 @@ namespace NMib::NSQL
 
 		CSqlPreparedSelectStatementDescription f_Describe() const override;
 		template <typename tf_CNextTable, typename tf_CJoinOn>
-		consteval auto f_InnerJoin(tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
+		consteval auto f_InnerJoin(DMibKeepsArgument tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
 		template <typename tf_CNextTable, typename tf_CJoinOn>
-		consteval auto f_LeftJoin(tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
+		consteval auto f_LeftJoin(DMibKeepsArgument tf_CNextTable const &_NextTable, tf_CJoinOn _JoinOn) const;
 
 		static constexpr ESqlJoinType mc_JoinType = t_JoinType;
 
@@ -1187,9 +1187,9 @@ namespace NMib::NSQL
 		constexpr TCSqlPreparedJoin3Select() = default;
 		constexpr TCSqlPreparedJoin3Select
 			(
-				CLeftTable const &_LeftTable
-				, CMiddleTable const &_MiddleTable
-				, CRightTable const &_RightTable
+				DMibKeepsArgument CLeftTable const &_LeftTable
+				, DMibKeepsArgument CMiddleTable const &_MiddleTable
+				, DMibKeepsArgument CRightTable const &_RightTable
 				, CFirstJoinOn _FirstJoinOn
 				, CSecondJoinOn _SecondJoinOn
 			)
@@ -1241,7 +1241,7 @@ namespace NMib::NSQL
 		using CRow = typename CTable::CRow;
 
 		constexpr TCSqlPreparedInsert() = default;
-		constexpr TCSqlPreparedInsert(CTable const &_Table);
+		constexpr TCSqlPreparedInsert(DMibKeepsArgument CTable const &_Table);
 		TCSqlPreparedInsert(TCSqlPreparedInsert const &_Other) = delete;
 		TCSqlPreparedInsert(TCSqlPreparedInsert &&_Other) = delete;
 		TCSqlPreparedInsert &operator = (TCSqlPreparedInsert const &_Other) = delete;
@@ -1264,7 +1264,7 @@ namespace NMib::NSQL
 		using CRow = typename CTable::CRow;
 
 		constexpr TCSqlPreparedUpdate() = default;
-		constexpr TCSqlPreparedUpdate(CTable const &_Table, CPredicate _Predicate, CSet _Set);
+		constexpr TCSqlPreparedUpdate(DMibKeepsArgument CTable const &_Table, CPredicate _Predicate, CSet _Set);
 		TCSqlPreparedUpdate(TCSqlPreparedUpdate const &_Other) = delete;
 		TCSqlPreparedUpdate(TCSqlPreparedUpdate &&_Other) = delete;
 		TCSqlPreparedUpdate &operator = (TCSqlPreparedUpdate const &_Other) = delete;
@@ -1312,7 +1312,7 @@ namespace NMib::NSQL
 		using CRow = typename CTable::CRow;
 
 		constexpr TCSqlPreparedDelete() = default;
-		constexpr TCSqlPreparedDelete(CTable const &_Table, CPredicate _Predicate);
+		constexpr TCSqlPreparedDelete(DMibKeepsArgument CTable const &_Table, CPredicate _Predicate);
 		TCSqlPreparedDelete(TCSqlPreparedDelete const &_Other) = delete;
 		TCSqlPreparedDelete(TCSqlPreparedDelete &&_Other) = delete;
 		TCSqlPreparedDelete &operator = (TCSqlPreparedDelete const &_Other) = delete;
@@ -1345,7 +1345,7 @@ namespace NMib::NSQL
 		using CRow = typename CTable::CRow;
 
 		constexpr TCSqlPreparedUpsert() = default;
-		constexpr TCSqlPreparedUpsert(CTable const &_Table, CConflict _Conflict, CUpdate _Update);
+		constexpr TCSqlPreparedUpsert(DMibKeepsArgument CTable const &_Table, CConflict _Conflict, CUpdate _Update);
 		TCSqlPreparedUpsert(TCSqlPreparedUpsert const &_Other) = delete;
 		TCSqlPreparedUpsert(TCSqlPreparedUpsert &&_Other) = delete;
 		TCSqlPreparedUpsert &operator = (TCSqlPreparedUpsert const &_Other) = delete;
@@ -1387,7 +1387,7 @@ namespace NMib::NSQL
 	};
 
 	template <typename tf_CTable>
-	consteval auto fg_SqlPreparedSelect(tf_CTable const &_Table);
+	consteval auto fg_SqlPreparedSelect(DMibKeepsArgument tf_CTable const &_Table);
 	template <auto tf_pLeftMember, auto tf_pRightMember>
 	consteval auto fg_SqlJoinOnEq();
 	template <auto tf_pLeftMember, auto tf_pRightMember>
@@ -1403,9 +1403,9 @@ namespace NMib::NSQL
 	template <typename ...tfp_CPredicates>
 	consteval auto fg_SqlJoinOnAll(tfp_CPredicates ...p_Predicates);
 	template <typename tf_CLeftTable, typename tf_CRightTable, typename tf_CJoinOn>
-	consteval auto fg_SqlPreparedInnerJoin(tf_CLeftTable const &_LeftTable, tf_CRightTable const &_RightTable, tf_CJoinOn _JoinOn);
+	consteval auto fg_SqlPreparedInnerJoin(DMibKeepsArgument tf_CLeftTable const &_LeftTable, DMibKeepsArgument tf_CRightTable const &_RightTable, tf_CJoinOn _JoinOn);
 	template <typename tf_CLeftTable, typename tf_CRightTable, typename tf_CJoinOn>
-	consteval auto fg_SqlPreparedLeftJoin(tf_CLeftTable const &_LeftTable, tf_CRightTable const &_RightTable, tf_CJoinOn _JoinOn);
+	consteval auto fg_SqlPreparedLeftJoin(DMibKeepsArgument tf_CLeftTable const &_LeftTable, DMibKeepsArgument tf_CRightTable const &_RightTable, tf_CJoinOn _JoinOn);
 	template <auto &tf_LeftSelect, auto &tf_RightSelect>
 	consteval auto fg_SqlUnion();
 	template <auto &tf_LeftSelect, auto &tf_RightSelect>
@@ -1415,13 +1415,13 @@ namespace NMib::NSQL
 	template <auto &tf_LeftSelect, auto &tf_RightSelect>
 	consteval auto fg_SqlExcept();
 	template <typename tf_CTable>
-	consteval auto fg_SqlPreparedInsert(tf_CTable const &_Table);
+	consteval auto fg_SqlPreparedInsert(DMibKeepsArgument tf_CTable const &_Table);
 	template <typename tf_CTable>
-	consteval auto fg_SqlPreparedUpdate(tf_CTable const &_Table);
+	consteval auto fg_SqlPreparedUpdate(DMibKeepsArgument tf_CTable const &_Table);
 	template <typename tf_CTable>
-	consteval auto fg_SqlPreparedDelete(tf_CTable const &_Table);
+	consteval auto fg_SqlPreparedDelete(DMibKeepsArgument tf_CTable const &_Table);
 	template <typename tf_CTable>
-	consteval auto fg_SqlPreparedUpsert(tf_CTable const &_Table);
+	consteval auto fg_SqlPreparedUpsert(DMibKeepsArgument tf_CTable const &_Table);
 	template <auto tf_pMember>
 	consteval auto fg_SqlParamEq();
 	template <auto tf_pMember>
