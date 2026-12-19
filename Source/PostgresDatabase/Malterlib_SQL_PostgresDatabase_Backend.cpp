@@ -324,11 +324,11 @@ namespace NMib::NSQL::NPrivate
 		using namespace NStr;
 
 		constexpr umint c_MaxIdentifierBytes = 63;
-		NStr::CStr const *pTooLong = nullptr;
+		NStr::CStr TooLong;
 		auto fCheck = [&](NStr::CStr const &_Identifier)
 			{
-				if (!pTooLong && umint(_Identifier.f_GetLen()) > c_MaxIdentifierBytes)
-					pTooLong = &_Identifier;
+				if (TooLong.f_IsEmpty() && umint(_Identifier.f_GetLen()) > c_MaxIdentifierBytes)
+					TooLong = _Identifier;
 			}
 		;
 
@@ -377,8 +377,8 @@ namespace NMib::NSQL::NPrivate
 			}
 		}
 
-		if (pTooLong)
-			return DMibErrorDatabaseInstance("PostgreSQL identifier '{}' is longer than {} bytes"_f << *pTooLong << c_MaxIdentifierBytes);
+		if (!TooLong.f_IsEmpty())
+			return DMibErrorDatabaseInstance("PostgreSQL identifier '{}' is longer than {} bytes"_f << TooLong << c_MaxIdentifierBytes);
 
 		return {};
 	}
