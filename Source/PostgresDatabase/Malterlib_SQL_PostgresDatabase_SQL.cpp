@@ -896,7 +896,12 @@ namespace NMib::NSQL::NPrivate
 	}
 
 	template <typename tf_FAppendOperand>
-	void fg_PostgresAppendSetOperandSql(NStr::CStr::CAppender &_Appender, CSqlPreparedSelectStatementDescription const &_Operand, tf_FAppendOperand &&_fAppendOperand)
+	void fg_PostgresAppendSetOperandSql
+		(
+			NStr::CStr::CAppender &_Appender
+			, CSqlPreparedSelectStatementDescription const &_Operand
+			, DMibRunsGivenFunctionInPlace tf_FAppendOperand &&_fAppendOperand
+		)
 	{
 		if (_Operand.m_SetOperations.f_IsEmpty())
 		{
