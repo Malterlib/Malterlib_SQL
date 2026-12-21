@@ -289,7 +289,7 @@ namespace NMib::NSQL
 			CTask *m_pTask = nullptr;
 		};
 
-		void fp_QueueTask(CTask *_pTask);
+		void fp_QueueTask(DMibUnlinksEntry CTask *_pTask);
 
 		NStorage::TCUniquePointer<CTransactionResult> fp_CommitTransaction(NStorage::TCUniquePointer<CTransaction> &&_pTransaction, CDatabaseImplementation *_pImp);
 

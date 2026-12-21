@@ -118,7 +118,7 @@ namespace NMib::NSQL
 	{
 	}
 
-	void CSQLConnection::fp_QueueTask(CTask *_pTask)
+	void CSQLConnection::fp_QueueTask(DMibUnlinksEntry CTask *_pTask)
 	{
 		DMibLockTyped(NThread::CMutual, mp_QueueLock);
 		mp_QueuedTasks.f_Insert(_pTask);

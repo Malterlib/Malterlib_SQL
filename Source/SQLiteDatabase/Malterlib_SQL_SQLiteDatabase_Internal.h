@@ -289,7 +289,7 @@ namespace NMib::NSQL::NPrivate
 		NConcurrency::TCFuture<void> fp_WaitForEitherPool();
 		void fp_PassOnWriteWake();
 		CSQLiteDatabasePool &fp_GetPool(ESQLiteDatabasePool _Pool);
-		void fp_ReleaseEntry(ESQLiteDatabasePool _Pool, CSQLiteDatabaseHandleEntry *_pEntry);
+		void fp_ReleaseEntry(ESQLiteDatabasePool _Pool, DMibUnlinksEntry CSQLiteDatabaseHandleEntry *_pEntry);
 		CSQLiteDatabaseCheckout fp_MakeCheckout(ESQLiteDatabasePool _Pool, CSQLiteDatabaseHandleEntry *_pEntry);
 
 		ICSqlSchemaVersions const *mp_pSchemaVersions = nullptr;

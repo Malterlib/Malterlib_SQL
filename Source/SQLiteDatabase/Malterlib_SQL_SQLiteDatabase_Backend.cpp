@@ -214,7 +214,7 @@ namespace NMib::NSQL::NPrivate
 		co_return {};
 	}
 
-	void CSQLiteDatabaseBackendActor::fp_ReleaseEntry(ESQLiteDatabasePool _Pool, CSQLiteDatabaseHandleEntry *_pEntry)
+	void CSQLiteDatabaseBackendActor::fp_ReleaseEntry(ESQLiteDatabasePool _Pool, DMibUnlinksEntry CSQLiteDatabaseHandleEntry *_pEntry)
 	{
 		auto &Pool = fp_GetPool(_Pool);
 		Pool.m_FreeEntries.f_InsertFirst(_pEntry);
