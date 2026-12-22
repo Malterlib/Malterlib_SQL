@@ -152,7 +152,7 @@ namespace NMib::NSQL::NTest::NDatabaseBackend
 	}
 
 	template <typename tf_FOperation>
-	NConcurrency::TCFuture<void> fg_TestSqlRunExpectedFailure(tf_FOperation _fOperation)
+	NConcurrency::TCFuture<void> fg_TestSqlRunExpectedFailure(DMibRunsGivenFunctionBeforeCompletion tf_FOperation _fOperation)
 	{
 		auto CaptureScope = co_await NConcurrency::g_CaptureExceptions;
 		co_await _fOperation();
