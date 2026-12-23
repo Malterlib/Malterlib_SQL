@@ -99,6 +99,38 @@ namespace
 			}
 		}
 
+		if (!(_Flags & EFlag_NoBinding))
+		{
+			DMibTestPath("Bound parameter types");
+			TCUniquePointer<NMib::NSQL::CQuery> pTypesQuery = SQLConn.f_CreateQuery("SELECT ?, ?, ?, ?, ?, ?, ?, ?");
+			DMibAssertTrue(!!pTypesQuery);
+
+			TCUniquePointer<NMib::NSQL::CQueryInstance> pTypes = SQLConn.f_CreateQueryInstance(pTypesQuery);
+			DMibAssertTrue(!!pTypes);
+
+			NTime::CTime Time = NTime::CTimeConvert::fs_CreateTime(2020, 2, 3, 4, 5, 6);
+			DMibExpectTrue(pTypes->f_BindParameter(0, CStr("Text")));
+			DMibExpectTrue(pTypes->f_BindParameter(1, CWStr("Wide")));
+			DMibExpectTrue(pTypes->f_BindParameter(2, fp32(1.5)));
+			DMibExpectTrue(pTypes->f_BindParameter(3, fp64(2.25)));
+			DMibExpectTrue(pTypes->f_BindParameter(4, uint32(4000000000)));
+			DMibExpectTrue(pTypes->f_BindParameter(5, int64(-5000000000)));
+			DMibExpectTrue(pTypes->f_BindParameter(6, uint64(6000000000)));
+			DMibExpectTrue(pTypes->f_BindParameter(7, Time));
+
+			auto pRow = SQLConn.f_ExecuteQuery(pTypes);
+			DMibAssertTrue(!!pRow);
+			DMibAssert(pRow->f_NumReturnedRows(), ==, 1);
+			DMibExpect(pRow->f_GetString(0, 0), ==, "Text");
+			DMibExpect(pRow->f_GetString(0, 1), ==, "Wide");
+			DMibExpect(pRow->f_GetFp64(0, 2), ==, fp64(1.5));
+			DMibExpect(pRow->f_GetFp64(0, 3), ==, fp64(2.25));
+			DMibExpect(pRow->f_GetInt64(0, 4), ==, int64(4000000000));
+			DMibExpect(pRow->f_GetInt64(0, 5), ==, int64(-5000000000));
+			DMibExpect(pRow->f_GetInt64(0, 6), ==, int64(6000000000));
+			DMibExpect(pRow->f_GetString(0, 7), ==, NTime::fg_GetFullTimeStr(Time));
+		}
+
 		// Test failing transaction
 		{
 			DMibTestPath("Failing transaction");
