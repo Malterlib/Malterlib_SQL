@@ -111,8 +111,7 @@ namespace NMib::NSQL::NPrivate
 
 	CSqliteStatement &CSqliteStatement::operator = (CSqliteStatement &&_Other)
 	{
-		if (this == &_Other)
-			return *this;
+		DMibFastCheck(this != &_Other);
 
 		if (m_pStatement)
 			sqlite3_finalize(m_pStatement);
@@ -145,8 +144,7 @@ namespace NMib::NSQL::NPrivate
 
 	CSqliteCachedStatement &CSqliteCachedStatement::operator = (CSqliteCachedStatement &&_Other)
 	{
-		if (this == &_Other)
-			return *this;
+		DMibFastCheck(this != &_Other);
 
 		if (m_pStatement)
 		{
