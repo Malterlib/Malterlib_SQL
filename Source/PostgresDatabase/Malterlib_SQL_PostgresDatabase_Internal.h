@@ -171,7 +171,11 @@ namespace NMib::NSQL::NPrivate
 		NConcurrency::TCFuture<void> fp_Destroy() override;
 		NConcurrency::TCFuture<CPostgresConnectionCheckout> fp_CheckoutConnection();
 		NConcurrency::TCFuture<void> fp_WatchConnection(CPostgresConnectionPoolEntry *_pEntry);
-		auto fp_MakeReleaseSubscription(DMibActorEntriesOf(mp_ConnectionPool) CPostgresConnectionPoolEntry *_pEntry, NStorage::TCSharedPointer<CPostgresConnectionCheckoutState> const &_pState)
+		auto fp_MakeReleaseSubscription
+			(
+				DMibActorEntriesOf(mp_ConnectionPool) CPostgresConnectionPoolEntry *_pEntry
+				, NStorage::TCSharedPointer<CPostgresConnectionCheckoutState> const &_pState
+			)
 			-> NConcurrency::CActorSubscription
 		;
 		void fp_NotifyConnectionAvailable();
@@ -270,9 +274,13 @@ namespace NMib::NSQL::NPrivate
 		CPostgresPreparedInsertCacheEntry fp_GetPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
 		NConcurrency::TCFuture<void> fp_WarmPreparedInsert(DMibStaticStorage CSqlInsertOperationDescription const *_pDescription);
 		CPostgresPreparedUpdateCacheEntry fp_GetPreparedUpdate(CSqlUpdateOperationDescription const *_pDescription);
-		auto fp_WarmPreparedUpdate(DMibStaticStorage CSqlUpdateOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes) -> NConcurrency::TCFuture<void>;
+		auto fp_WarmPreparedUpdate(DMibStaticStorage CSqlUpdateOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes)
+			-> NConcurrency::TCFuture<void>
+		;
 		CPostgresPreparedDeleteCacheEntry fp_GetPreparedDelete(CSqlDeleteOperationDescription const *_pDescription);
-		auto fp_WarmPreparedDelete(DMibStaticStorage CSqlDeleteOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes) -> NConcurrency::TCFuture<void>;
+		auto fp_WarmPreparedDelete(DMibStaticStorage CSqlDeleteOperationDescription const *_pDescription, NContainer::TCVector<EPostgresValueType> _ParameterTypes)
+			-> NConcurrency::TCFuture<void>
+		;
 		CPostgresPreparedUpsertCacheEntry fp_GetPreparedUpsert(CSqlUpsertOperationDescription const *_pDescription);
 		NConcurrency::TCFuture<void> fp_WarmPreparedUpsert(DMibStaticStorage CSqlUpsertOperationDescription const *_pDescription);
 
