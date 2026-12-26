@@ -75,7 +75,7 @@ namespace NMib::NSQL::NPrivate
 		TCPostgresPreparedCache &operator = (TCPostgresPreparedCache const &_Other);
 
 		CEntry const *f_Find(CDescription const *_pDescription) const;
-		CEntry const *f_FindByPointer(CDescription const *_pDescription) const;
+		DMibReturnsPart() CEntry const *f_FindByPointer(CDescription const *_pDescription) const;
 		CEntry &f_Insert(CDescription const *_pDescription, CEntry const &_Entry);
 		void f_Clear();
 		bool f_IsEmpty() const;

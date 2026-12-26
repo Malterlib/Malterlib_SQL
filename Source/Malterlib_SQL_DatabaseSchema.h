@@ -1015,7 +1015,7 @@ namespace NMib::NSQL
 
 		constexpr NStr::CStr const &f_ID() const;
 
-		constexpr CDatabase const &f_Database() const;
+		DMibReturnsPart() constexpr CDatabase const &f_Database() const;
 
 		CSqlSchemaVersionDescription f_Describe() const override;
 
